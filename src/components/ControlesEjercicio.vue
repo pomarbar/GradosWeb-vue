@@ -66,7 +66,7 @@ const textoRepetirBoton = computed(() => {
     class="activo panel-fade-in"
     :class="{ bloqueado: !botonesActivos }"
     @click="emit('oir-tonalidad')"
-  >Oir tonalidad</div>
+  >Tónica</div>
 
   <div
     v-if="mostrarReiniciar"

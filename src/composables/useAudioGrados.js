@@ -49,6 +49,7 @@ export function useAudioGrados() {
   const imagenTeclado = ref(`${BASE_URL}images/teclado.png`)
   const reproduciendo = ref(false)
   const gradosActivosSonando = ref([]) // Lista de grados (0..7) que están sonando en este momento
+  let secuenciaActivaId = 0
 
   // Carga y decodifica un archivo de audio directamente en RAM como AudioBuffer
   const cargarBuffer = async (nombreArchivo) => {
@@ -161,13 +162,15 @@ export function useAudioGrados() {
     }
   }
 
-  // Detiene la nota actual y restablece el teclado
-  const silenciarNota = (indiceSemitono) => {
+  // Detiene la nota actual y opcionalmente restablece el teclado
+  const silenciarNota = (indiceSemitono, resetearVisual = true) => {
     if (indiceSemitono >= 0 && indiceSemitono < listaArchivosSonido.length) {
       const archivo = listaArchivosSonido[indiceSemitono]
       detenerSonido(archivo, 0.04)
     }
-    imagenTeclado.value = `${BASE_URL}images/teclado.png`
+    if (resetearVisual) {
+      imagenTeclado.value = `${BASE_URL}images/teclado.png`
+    }
   }
 
   // Calcula el índice semitono cromático dado un grado (0..7), la tónica (0..11) y el modo (0..3)
@@ -242,10 +245,13 @@ export function useAudioGrados() {
   // Fanfarria "ta-daa" triunfal al alcanzar la meta:
   // Dos acordes de tónica seguidos, el primero corto (ta) y el segundo resonante y prolongado (daaa)
   const reproducirTaDaa = async (tonicaSemitono, modo = 0) => {
+    const miId = ++secuenciaActivaId
     // 1. "Ta" corto
     await reproducirAcordeTonica(tonicaSemitono, modo, 120)
+    if (miId !== secuenciaActivaId) return
     // Breve silencio entre ambos
     await new Promise(resolve => setTimeout(resolve, 80))
+    if (miId !== secuenciaActivaId) return
     // 2. "Daa" resonante
     await reproducirAcordeTonica(tonicaSemitono, modo, 1200)
   }
@@ -253,11 +259,13 @@ export function useAudioGrados() {
   // 1. Al seleccionar una tonalidad: reproduce todos los grados de la escala (1 al 8) + acorde
   const oirEscalaTonalidad = async (tonicaSemitono, modo = 0) => {
     if (reproduciendo.value) return
+    const miId = ++secuenciaActivaId
     reproduciendo.value = true
 
     let semitonoAnterior = null
 
     for (const grado of ESCALA_COMPLETA) {
+      if (miId !== secuenciaActivaId) return
       if (semitonoAnterior !== null) {
         silenciarNota(semitonoAnterior)
       }
@@ -269,24 +277,30 @@ export function useAudioGrados() {
       await new Promise(resolve => setTimeout(resolve, 850))
     }
 
+    if (miId !== secuenciaActivaId) return
     if (semitonoAnterior !== null) {
       silenciarNota(semitonoAnterior)
     }
 
     await new Promise(resolve => setTimeout(resolve, 450))
+    if (miId !== secuenciaActivaId) return
     await reproducirAcordeTonica(tonicaSemitono, modo)
 
-    reproduciendo.value = false
+    if (miId === secuenciaActivaId) {
+      reproduciendo.value = false
+    }
   }
 
   // 2. Al pulsar el botón "Oír Tonalidad": reproduce el arpegio (grados 1, 3, 5 y 8) + acorde
   const oirArpegioTonalidad = async (tonicaSemitono, modo = 0) => {
     if (reproduciendo.value) return
+    const miId = ++secuenciaActivaId
     reproduciendo.value = true
 
     let semitonoAnterior = null
 
     for (const grado of ARPEGIO_TONICA) {
+      if (miId !== secuenciaActivaId) return
       if (semitonoAnterior !== null) {
         silenciarNota(semitonoAnterior)
       }
@@ -298,19 +312,32 @@ export function useAudioGrados() {
       await new Promise(resolve => setTimeout(resolve, 920))
     }
 
+    if (miId !== secuenciaActivaId) return
     if (semitonoAnterior !== null) {
       silenciarNota(semitonoAnterior)
     }
 
     await new Promise(resolve => setTimeout(resolve, 400))
+    if (miId !== secuenciaActivaId) return
     await reproducirAcordeTonica(tonicaSemitono, modo)
 
-    reproduciendo.value = false
+    if (miId === secuenciaActivaId) {
+      reproduciendo.value = false
+    }
   }
 
   const resetTeclado = () => {
     imagenTeclado.value = `${BASE_URL}images/teclado.png`
     gradosActivosSonando.value = []
+  }
+
+  // Detiene todas las notas y acordes activos con fade-out suave y cancela secuencias en curso
+  const detenerTodoAudio = (fadeSegundos = 0.03) => {
+    secuenciaActivaId++
+    const claves = Array.from(activeSourceNodes.keys())
+    claves.forEach(clave => detenerSonido(clave, fadeSegundos))
+    resetTeclado()
+    reproduciendo.value = false
   }
 
   // Reproducción y parada del sonido de máquina/teclado con Web Audio API
@@ -371,6 +398,7 @@ export function useAudioGrados() {
     reproducirAcordeTonica,
     reproducirTaDaa,
     resetTeclado,
+    detenerTodoAudio,
     obtenerTopTeclado,
     precargarSonidos,
     reproducirSonidoTecladoWebAudio,

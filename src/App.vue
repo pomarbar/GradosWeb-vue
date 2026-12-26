@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { useAudioGrados } from './composables/useAudioGrados'
 import { useCronometro } from './composables/useCronometro'
 import { useHistorialRegistros } from './composables/useHistorialRegistros'
@@ -19,6 +19,8 @@ import {
 
 import PantallaPortada from './components/PantallaPortada.vue'
 import FormularioRegistro from './components/FormularioRegistro.vue'
+import MenuPrincipal from './components/MenuPrincipal.vue'
+import EjercicioIntroductorio from './components/EjercicioIntroductorio.vue'
 import BarraEncabezado from './components/BarraEncabezado.vue'
 import BarraInfoSesion from './components/BarraInfoSesion.vue'
 import PanelRegistroHistorial from './components/PanelRegistroHistorial.vue'
@@ -41,9 +43,10 @@ const {
   silenciarNota,
   calcularSemitono,
   oirEscalaTonalidad,
-  oirArpegioTonalidad,
+  reproducirAcordeTonica,
   reproducirTaDaa,
   resetTeclado,
+  detenerTodoAudio,
   obtenerTopTeclado,
   precargarSonidos,
   reproducirSonidoTecladoWebAudio,
@@ -81,13 +84,11 @@ const crearGradopPosicionesIniciales = () => {
   }))
 }
 
-// Estado del flujo de portada / registro:
-// 'portada' -> 'registro' -> 'juego'
+// Estado del flujo de portada / registro / menú:
+// 'portada' -> 'registro' -> 'menu' -> 'introductorio' | 'juego'
 const fase = ref('portada')
 const nombreUsuario = ref('')
-const codigoUsuario = ref('')
 const errorNombre = ref(false)
-const errorCodigo = ref(false)
 
 // Configuración del juego (reactiva)
 const pasoConfig = ref('serie') // 'serie' -> 'meta' -> 'modo' -> 'tonalidad' -> 'listo' | 'reconfigurar'
@@ -273,10 +274,15 @@ const seleccionarTonalidad = (tonalidad) => {
   oirEscalaTonalidad(tonalidad.semitono, modoActual)
 }
 
-const manejarOirTonalidad = () => {
+const manejarOirTonalidad = async () => {
   if (tonalidadSeleccionada.value === null || reproduciendo.value) return
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
-  oirArpegioTonalidad(tonicaSemitonoActual.value, modoActual)
+  reproduciendo.value = true
+  try {
+    await reproducirAcordeTonica(tonicaSemitonoActual.value, modoActual, 1200)
+  } finally {
+    reproduciendo.value = false
+  }
 }
 
 // Generación y reproducción del ejercicio
@@ -315,6 +321,7 @@ const tocarEjercicio = async (nuevaSecuencia = false) => {
   let semitonoAnterior = null
 
   for (let i = 0; i < listaGradosEjercicio.value.length; i++) {
+    if (fase.value !== 'juego') return
     const grado = listaGradosEjercicio.value[i]
 
     if (semitonoAnterior !== null) {
@@ -333,6 +340,7 @@ const tocarEjercicio = async (nuevaSecuencia = false) => {
     await new Promise(resolve => setTimeout(resolve, 850))
   }
 
+  if (fase.value !== 'juego') return
   columnaActivaDial.value = null
   if (semitonoAnterior !== null) {
     silenciarNota(semitonoAnterior)
@@ -540,6 +548,7 @@ const evaluarRespuestas = async () => {
     cambiarInstruccion(mensaje)
 
     for (let i = 0; i < tam; i++) {
+      if (fase.value !== 'juego') return
       const grado = listaGradosEjercicio.value[i]
       const semitono = calcularSemitono(grado, tonicaSemitonoActual.value, modoActual)
 
@@ -554,6 +563,7 @@ const evaluarRespuestas = async () => {
       silenciarNota(semitono)
     }
 
+    if (fase.value !== 'juego') return
     dialAzulActivo.value = null
     gradosActivosSonando.value = []
     resetTeclado()
@@ -564,13 +574,17 @@ const evaluarRespuestas = async () => {
       guardarRegistroSesion(construirRegistroSesion(true))
 
       await new Promise(resolve => setTimeout(resolve, 600))
+      if (fase.value !== 'juego') return
       cambiarInstruccion('¡Muy bien! Has alcanzado la meta propuesta.')
 
       await reproducirTaDaa(tonicaSemitonoActual.value, modoActual)
+      if (fase.value !== 'juego') return
       await new Promise(resolve => setTimeout(resolve, 1500))
+      if (fase.value !== 'juego') return
       finalizarSesionAlcanzada()
     } else {
       await new Promise(resolve => setTimeout(resolve, 600))
+      if (fase.value !== 'juego') return
       const avisoNuevo = tam === 1 ? 'Haz clic en Nuevo sonido' : 'Selecciona una Nueva serie'
       cambiarInstruccion(avisoNuevo)
       ejercicioActivo.value = false
@@ -602,20 +616,44 @@ const evaluarRespuestas = async () => {
   evaluando.value = false
 }
 
-// Flujo de portada y registro
+// Flujo de portada, registro y menú principal
 const iniciarRegistro = () => {
   precargarSonidos()
   fase.value = 'registro'
 }
 
-const entrarAlJuego = () => {
+const entrarAlMenu = () => {
   errorNombre.value = !nombreUsuario.value.trim()
-  errorCodigo.value = !codigoUsuario.value.toString().trim()
 
-  if (errorNombre.value || errorCodigo.value) {
+  if (errorNombre.value) {
     return
   }
 
+  precargarSonidos()
+  actualizarFechaRegistro()
+  fase.value = 'menu'
+}
+
+const iniciarEjercicioIntroductorio = () => {
+  precargarSonidos()
+  detenerReloj()
+  detenerTodoAudio()
+  detenerSonidoTecladoWebAudio()
+  fase.value = 'introductorio'
+}
+
+const volverAPreparatorio = () => {
+  if (juegoIniciado.value && !metaAlcanzada.value && (aciertos.value > 0 || fallos.value > 0)) {
+    guardarRegistroSesion(construirRegistroSesion(false))
+  }
+  detenerReloj()
+  detenerTodoAudio()
+  detenerSonidoTecladoWebAudio()
+  evaluando.value = false
+  fase.value = 'introductorio'
+}
+
+const iniciarEjerciciosGrados = async () => {
   precargarSonidos()
   metaAlcanzada.value = false
   limpiarMarcasInicio()
@@ -640,6 +678,9 @@ const entrarAlJuego = () => {
   aciertos.value = 0
   fallos.value = 0
   gradopPosiciones.value = crearGradopPosicionesIniciales()
+
+  // Garantiza que BarraEncabezado esté montado si venimos desde el Ejercicio Introductorio
+  await nextTick()
   cambiarInstruccion('Selecciona el tamaño de la serie')
   reproducirSonidoTecladoWebAudio()
 }
@@ -647,140 +688,164 @@ const entrarAlJuego = () => {
 
 <template>
   <div id="pantprinc">
-    <TecladoGrados
-      :imagen-teclado="imagenTeclado"
-      :top-teclado="topTeclado"
-      :grados-activos="gradosActivosSonando"
-      :grados-visibles="tonalidadSeleccionada !== null"
-      :bloqueado="tecladoBloqueado"
-      @hover-grado="hoverGrado"
-      @salir-grado="salirGrado"
-    />
-
-    <img id="fondosupA" :src="`${BASE_URL}images/fondosupA.png`">
-    <img id="fondosupB" :src="`${BASE_URL}images/fondosupB.png`">
-    <img id="fondoinfA" :src="`${BASE_URL}images/fondoinfA.png`">
-    <img id="fondoinfB" :src="`${BASE_URL}images/fondoinfB.png`">
-
-    <BarraEncabezado
-      :texto="instruccionTexto"
-      :secuencia="instruccionSecuencia"
-      :paso-config="pasoConfig"
+    <EjercicioIntroductorio
+      v-if="fase === 'introductorio'"
       :nombre-usuario="nombreUsuario"
-      @fin-animacion="detenerSonidoTecladoWebAudio"
-    />
-
-    <BarraInfoSesion
-      v-if="fase === 'juego'"
-      :fecha="fechaRegistro"
-      :reloj="reloj"
-      :corriendo="relojCorriendo"
-    />
-
-    <PanelRegistroHistorial
-      v-if="fase === 'juego'"
       :registros="registros"
-      @limpiar="limpiarHistorial"
+      @finalizar="iniciarEjerciciosGrados"
+      @guardar-registro="guardarRegistroSesion"
+      @limpiar-historial="limpiarHistorial"
     />
 
-    <!-- Tonalidades -->
-    <SelectorPanel
-      v-if="tonalidadActivada"
-      titulo="Tonalidad"
-      titulo-id="titulo"
-      marco-id="marcoTonalidades"
-      item-class="tonal"
-      :opciones="opcionesTonalidad"
-      :model-value="tonalidadSeleccionada"
-      :bloqueado="panelesAjusteBloqueados"
-      :opciones-bloqueadas="reproduciendo"
-      @seleccionar="seleccionarTonalidad"
-    />
-
-    <!-- Meta -->
-    <SelectorPanel
-      v-if="metaActivada"
-      titulo="Meta"
-      titulo-id="meta"
-      marco-id="marcoMeta"
-      item-class="meta"
-      :opciones="opcionesMeta"
-      :model-value="metaSeleccionada"
-      :bloqueado="panelesAjusteBloqueados"
-      @seleccionar="seleccionarMeta"
-    />
-
-    <!-- Clase de escala / Modos -->
-    <SelectorPanel
-      v-if="modoActivado"
-      titulo="Clase de escala"
-      titulo-id="tituloModos"
-      marco-id="marcoModos"
-      item-class="modo"
-      :opciones="opcionesModo"
-      :model-value="modoSeleccionado"
-      :bloqueado="panelesAjusteBloqueados"
-      @seleccionar="seleccionarModo"
-    />
-
-    <ControlesEjercicio
-      :mostrar-basicos="tonalidadActivada"
-      :mostrar-oir-tonalidad="tonalidadSeleccionada !== null"
-      :mostrar-reiniciar="juegoIniciado"
-      :botones-activos="botonesTrabajoActivos"
-      :puede-repetir="listaGradosEjercicio.length > 0"
-      :reproduciendo="reproduciendo"
-      :tamano-serie="serieSeleccionada"
-      @nuevo="manejarNuevoSonido"
-      @repetir="manejarRepetirSonido"
-      @oir-tonalidad="manejarOirTonalidad"
-      @reiniciar="reiniciarTablero"
-    />
-
-    <MarcadoresPuntaje
-      :aciertos="aciertos"
-      :fallos="fallos"
-      :activo="metaSeleccionada !== null || juegoIniciado"
-    />
-
-    <SelectorSerie
-      :model-value="serieSeleccionada"
-      :series="SERIES"
-      :ids-serie="IDS_SERIE"
-      :activado="serieActivada"
-      :bloqueado="panelesAjusteBloqueados"
-      @update:model-value="seleccionarSerie"
-    />
-
-    <TableroEjercicio
-      :serie-seleccionada="serieSeleccionada"
-      :gradop-posiciones="gradopPosiciones"
-      :circulos-incorrectos="circulosIncorrectos"
-      :dial-azul-activo="dialAzulActivo"
-      :columna-activa-dial="columnaActivaDial"
-      :interactivo="tableroInteractivo"
-      @hover-circulo="hoverCirculoRespuesta"
-      @salir-circulo="salirCirculoRespuesta"
-      @seleccionar-circulo="seleccionarCirculoRespuesta"
-    />
-
-    <!-- Capa de Portada y Registro -->
-    <template v-if="fase !== 'juego'">
-      <img id="fondoEntrada" :src="`${BASE_URL}images/portadaFondo.png`">
-
-      <PantallaPortada
-        v-if="fase === 'portada'"
-        @iniciar-registro="iniciarRegistro"
+    <template v-else>
+      <TecladoGrados
+        :imagen-teclado="imagenTeclado"
+        :top-teclado="topTeclado"
+        :grados-activos="gradosActivosSonando"
+        :grados-visibles="tonalidadSeleccionada !== null"
+        :bloqueado="tecladoBloqueado"
+        @hover-grado="hoverGrado"
+        @salir-grado="salirGrado"
       />
 
-      <FormularioRegistro
-        v-else-if="fase === 'registro'"
-        v-model:nombre="nombreUsuario"
-        v-model:codigo="codigoUsuario"
-        :error-nombre="errorNombre"
-        :error-codigo="errorCodigo"
-        @entrar="entrarAlJuego"
+      <img id="fondosupA" :src="`${BASE_URL}images/fondosupA.png`">
+      <img id="fondosupB" :src="`${BASE_URL}images/fondosupB.png`">
+      <img id="fondoinfA" :src="`${BASE_URL}images/fondoinfA.png`">
+      <img id="fondoinfB" :src="`${BASE_URL}images/fondoinfB.png`">
+
+      <BarraEncabezado
+        :texto="instruccionTexto"
+        :secuencia="instruccionSecuencia"
+        :paso-config="pasoConfig"
+        :nombre-usuario="nombreUsuario"
+        @fin-animacion="detenerSonidoTecladoWebAudio"
       />
+
+      <BarraInfoSesion
+        v-if="fase === 'juego'"
+        :fecha="fechaRegistro"
+        :reloj="reloj"
+        :corriendo="relojCorriendo"
+      />
+
+      <PanelRegistroHistorial
+        v-if="fase === 'juego'"
+        :registros="registros"
+        @limpiar="limpiarHistorial"
+      />
+
+      <!-- Tonalidades -->
+      <SelectorPanel
+        v-if="tonalidadActivada"
+        titulo="Tonalidad"
+        titulo-id="titulo"
+        marco-id="marcoTonalidades"
+        item-class="tonal"
+        :opciones="opcionesTonalidad"
+        :model-value="tonalidadSeleccionada"
+        :bloqueado="panelesAjusteBloqueados"
+        :opciones-bloqueadas="reproduciendo"
+        @seleccionar="seleccionarTonalidad"
+      />
+
+      <!-- Meta -->
+      <SelectorPanel
+        v-if="metaActivada"
+        titulo="Meta"
+        titulo-id="meta"
+        marco-id="marcoMeta"
+        item-class="meta"
+        :opciones="opcionesMeta"
+        :model-value="metaSeleccionada"
+        :bloqueado="panelesAjusteBloqueados"
+        @seleccionar="seleccionarMeta"
+      />
+
+      <!-- Clase de escala / Modos -->
+      <SelectorPanel
+        v-if="modoActivado"
+        titulo="Clase de escala"
+        titulo-id="tituloModos"
+        marco-id="marcoModos"
+        item-class="modo"
+        :opciones="opcionesModo"
+        :model-value="modoSeleccionado"
+        :bloqueado="panelesAjusteBloqueados"
+        @seleccionar="seleccionarModo"
+      />
+
+      <ControlesEjercicio
+        :mostrar-basicos="tonalidadActivada"
+        :mostrar-oir-tonalidad="tonalidadSeleccionada !== null"
+        :mostrar-reiniciar="juegoIniciado"
+        :botones-activos="botonesTrabajoActivos"
+        :puede-repetir="listaGradosEjercicio.length > 0"
+        :reproduciendo="reproduciendo"
+        :tamano-serie="serieSeleccionada"
+        @nuevo="manejarNuevoSonido"
+        @repetir="manejarRepetirSonido"
+        @oir-tonalidad="manejarOirTonalidad"
+        @reiniciar="reiniciarTablero"
+      />
+
+      <MarcadoresPuntaje
+        :aciertos="aciertos"
+        :fallos="fallos"
+        :activo="metaSeleccionada !== null || juegoIniciado"
+      />
+
+      <SelectorSerie
+        :model-value="serieSeleccionada"
+        :series="SERIES"
+        :ids-serie="IDS_SERIE"
+        :activado="serieActivada"
+        :bloqueado="panelesAjusteBloqueados"
+        @update:model-value="seleccionarSerie"
+      />
+
+      <TableroEjercicio
+        :serie-seleccionada="serieSeleccionada"
+        :gradop-posiciones="gradopPosiciones"
+        :circulos-incorrectos="circulosIncorrectos"
+        :dial-azul-activo="dialAzulActivo"
+        :columna-activa-dial="columnaActivaDial"
+        :interactivo="tableroInteractivo"
+        @hover-circulo="hoverCirculoRespuesta"
+        @salir-circulo="salirCirculoRespuesta"
+        @seleccionar-circulo="seleccionarCirculoRespuesta"
+      />
+
+      <button
+        v-if="fase === 'juego'"
+        type="button"
+        id="btnIrAPreparatorio"
+        class="btn-cambio-modulo panel-fade-in"
+        @click="volverAPreparatorio"
+      >Módulo Introductorio</button>
+
+      <!-- Capa de Portada, Registro y Menú -->
+      <template v-if="fase !== 'juego'">
+        <img id="fondoEntrada" :src="`${BASE_URL}images/portadaFondo.png`">
+
+        <PantallaPortada
+          v-if="fase === 'portada'"
+          @iniciar-registro="iniciarRegistro"
+        />
+
+        <FormularioRegistro
+          v-else-if="fase === 'registro'"
+          v-model:nombre="nombreUsuario"
+          :error-nombre="errorNombre"
+          @entrar="entrarAlMenu"
+        />
+
+        <MenuPrincipal
+          v-else-if="fase === 'menu'"
+          :nombre-usuario="nombreUsuario"
+          @ir-introductorio="iniciarEjercicioIntroductorio"
+          @ir-grados="iniciarEjerciciosGrados"
+        />
+      </template>
     </template>
   </div>
 </template>

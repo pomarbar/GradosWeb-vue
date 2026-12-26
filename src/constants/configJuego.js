@@ -43,6 +43,21 @@ export const TOPS_GRADOS = [414, 382, 350, 318, 286, 254, 222, 190]
 
 export const NOMBRES_ROMANOS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'I agudo']
 
+// Nombres romanos de octava completa para el Ejercicio Introductorio
+export const NOMBRES_ROMANOS_OCTAVA = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII']
+
+// En el Ejercicio Introductorio, los grados del acorde de Tónica (I, III, V, VIII) están resueltos
+export const GRADOS_ACORDE_TONICA = [0, 2, 4, 7]
+
+// Secuencias de resolución melódica (índices 0..7) hacia el extremo de octava más cercano
+// Solo aplican a los grados Fuera de Tónica (II, IV, VI, VII)
+export const RESOLUCIONES_GRADOS_INTRO = {
+  1: [1, 0],          // II -> I
+  3: [3, 2, 1, 0],    // IV -> III -> II -> I
+  5: [5, 6, 7],       // VI -> VII -> VIII
+  6: [6, 7]           // VII -> VIII
+}
+
 // Posiciones del encabezado de instrucciones según el paso de configuración
 export const POSICIONES_ENCABEZADO = {
   serie: { top: '42px', left: '10px' },

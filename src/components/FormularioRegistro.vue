@@ -4,21 +4,13 @@ defineProps({
     type: String,
     default: ''
   },
-  codigo: {
-    type: [String, Number],
-    default: ''
-  },
   errorNombre: {
-    type: Boolean,
-    default: false
-  },
-  errorCodigo: {
     type: Boolean,
     default: false
   }
 })
 
-const emit = defineEmits(['update:nombre', 'update:codigo', 'entrar'])
+const emit = defineEmits(['update:nombre', 'entrar'])
 </script>
 
 <template>
@@ -30,16 +22,6 @@ const emit = defineEmits(['update:nombre', 'update:codigo', 'entrar'])
     placeholder="Escriba su nombre"
     :value="nombre"
     @input="emit('update:nombre', $event.target.value)"
-    @keyup.enter="emit('entrar')"
-  >
-  <input
-    class="regis"
-    :class="{ error: errorCodigo }"
-    type="number"
-    id="codigo"
-    placeholder="Escriba su código"
-    :value="codigo"
-    @input="emit('update:codigo', $event.target.value)"
     @keyup.enter="emit('entrar')"
   >
   <div id="entrar" @click="emit('entrar')">ENTRAR</div>

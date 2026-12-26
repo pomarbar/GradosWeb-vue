@@ -1228,3 +1228,39 @@ body {
 .panel-bloqueado {
 	opacity: 0.65;
 }
+
+/* Botón compartido para alternar entre Ejercicio Preparatorio y Ejercicio de Grados */
+.btn-cambio-modulo {
+	position: absolute;
+	left: 840px;
+	top: 520px;
+	width: 108px;
+	height: 43px;
+	padding: 0 6px;
+	background: transparent;
+	color: rgb(140, 190, 240);
+	border: 1px solid currentColor;
+	border-radius: 5px;
+	font-family: inherit;
+	font-size: 12px;
+	line-height: 1.2;
+	cursor: pointer;
+	user-select: none;
+	transition: all 0.2s ease;
+}
+
+.btn-cambio-modulo:hover {
+	background-color: rgba(140, 190, 240, 0.18);
+	color: #ffffff;
+}
+
+.btn-cambio-modulo.destacado {
+	color: rgb(80, 220, 140);
+	border-color: rgb(80, 220, 140);
+	box-shadow: 0 0 12px rgba(80, 220, 140, 0.45);
+}
+
+.btn-cambio-modulo.destacado:hover {
+	background-color: rgba(80, 220, 140, 0.2);
+	color: #ffffff;
+}
