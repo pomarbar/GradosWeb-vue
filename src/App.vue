@@ -3,6 +3,8 @@ import { ref, computed, nextTick } from 'vue'
 import { useAudioGrados } from './composables/useAudioGrados'
 import { useCronometro } from './composables/useCronometro'
 import { useHistorialRegistros } from './composables/useHistorialRegistros'
+import { useEvaluacionTonal, polaridadCategorica } from './composables/useEvaluacionTonal'
+import { useUserLogger } from './composables/useUserLogger'
 import {
   SERIES,
   IDS_SERIE,
@@ -11,6 +13,7 @@ import {
   TONALIDADES,
   TOPS_GRADOS,
   NOMBRES_ROMANOS,
+  NOMBRES_ROMANOS_OCTAVA,
   TOTAL_COLUMNAS,
   COLUMNA_LEFT_INICIAL,
   COLUMNA_PASO_X,
@@ -69,8 +72,17 @@ const {
 const {
   registros,
   guardarRegistroSesion,
-  limpiarHistorial
+  limpiarHistorial,
+  exportarJSON,
+  exportarCSV
 } = useHistorialRegistros()
+
+const evaluacion = useEvaluacionTonal()
+const logger = useUserLogger()
+const introDesdeCambioModulo = ref(false)
+let numPreguntaActual = 0
+let intentoEnPregunta = 1
+const ahoraPerf = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())
 
 // Helper uniforme para inicializar posiciones de los signos de interrogación (gradop)
 const crearGradopPosicionesIniciales = () => {
@@ -184,7 +196,12 @@ const tableroInteractivo = computed(() => {
   return ejercicioActivo.value && !reproduciendo.value && !evaluando.value
 })
 
-// Obtener nombre formateado de la tonalidad actual para el registro
+// Obtener nombre formateado del modo y la tonalidad actuales para el registro
+const obtenerNombreModoActual = () => {
+  const m = MODOS.find(item => item.id === modoSeleccionado.value)
+  return m ? m.nombre : ''
+}
+
 const obtenerNombreTonalidadActual = () => {
   const t = TONALIDADES.find(ton => ton.id === tonalidadSeleccionada.value)
   if (!t) return ''
@@ -193,95 +210,215 @@ const obtenerNombreTonalidadActual = () => {
   return `${nombreTon} ${sufijoModo}`
 }
 
-const construirRegistroSesion = (completado) => {
+const construirRegistroSesion = (completado, estadoFin = completado ? 'completado' : 'reiniciado') => {
   const totalIntentos = aciertos.value + fallos.value
   const porcEficiencia = totalIntentos > 0
     ? Math.round((aciertos.value / totalIntentos) * 100)
     : (completado ? 100 : 0)
+  const resumenEval = evaluacion.obtenerResumenEvaluacion()
+  const metricasLog = logger.obtenerMetricasEjercicioActual()
 
   return {
     id: Date.now(),
+    schema_version: metricasLog.schema_version,
+    app_version: metricasLog.app_version,
+    session_id: metricasLog.session_id,
+    exercise_id: metricasLog.exercise_id,
+    timestamp_inicio_iso: metricasLog.timestamp_inicio_iso,
+    timestamp_fin_iso: metricasLog.timestamp_fin_iso,
+    estado_fin: estadoFin,
+    usuario: nombreUsuario.value.trim(),
+    modulo: 'Módulo de Grados',
     fecha: fechaInicioEjercicio.value,
     hora: horaInicioEjercicio.value,
     completado,
     ts: serieSeleccionada.value,
     meta: metaSeleccionada.value,
+    modo: obtenerNombreModoActual(),
     tonalidad: obtenerNombreTonalidadActual(),
     errores: fallos.value,
     aciertos: aciertos.value,
     eficiencia: porcEficiencia + '%',
-    tiempo: reloj.value
+    tiempo: reloj.value,
+    tiempo_config_ms: metricasLog.tiempo_config_ms,
+    tiempo_resolucion_ms: metricasLog.tiempo_resolucion_ms,
+    k_hover_grados_config: metricasLog.k_hover_grados_config,
+    k_hover_grados_resolucion: metricasLog.k_hover_grados_resolucion,
+    tiempo_hover_grados_ms: metricasLog.tiempo_hover_grados_ms,
+    k_tonica_config: metricasLog.k_tonica_config,
+    ipt: resumenEval.ipt,
+    iaet: resumenEval.iaet,
+    evaluacion: resumenEval
+  }
+}
+
+const registrarYSalvarSesion = (completado, estadoFin, usarBeacon = false) => {
+  const registro = construirRegistroSesion(completado, estadoFin)
+  guardarRegistroSesion(registro)
+  logger.registrarResumenSesion(registro, estadoFin, usarBeacon)
+}
+
+const obtenerInstruccionListo = () => {
+  return serieSeleccionada.value === 1
+    ? 'Haz clic en Nuevo sonido para iniciar'
+    : 'Haz clic en Nueva serie para iniciar'
+}
+
+const obtenerInstruccionPasoConfig = () => {
+  switch (pasoConfig.value) {
+    case 'serie':
+      return 'Selecciona el tamaño de la serie'
+    case 'meta':
+      return 'Selecciona un número en Meta'
+    case 'modo':
+      return 'Selecciona una Clase de escala'
+    case 'tonalidad':
+      return 'Selecciona una tonalidad'
+    case 'reconfigurar':
+      return 'Selecciona una tonalidad para comenzar el nuevo ejercicio'
+    case 'listo':
+      return obtenerInstruccionListo()
+    default:
+      return ''
+  }
+}
+
+const asegurarInstruccionPasoActual = () => {
+  const esperada = obtenerInstruccionPasoConfig()
+  if (esperada && instruccionTexto.value !== esperada) {
+    cambiarInstruccion(esperada)
   }
 }
 
 // Funciones de selección por paso
 const seleccionarSerie = (num) => {
   if (!serieActivada.value || panelesAjusteBloqueados.value) return
+  logger.finalizarHoverGrado('config_serie')
   serieSeleccionada.value = num
   metaActivada.value = true
+
+  logger.actualizarConfig({ ts: num })
+  logger.registrarEvento({
+    evento: 'config_serie',
+    detalle: `serie=${num}`
+  })
 
   if (pasoConfig.value === 'serie') {
     pasoConfig.value = 'meta'
     cambiarInstruccion('Selecciona un número en Meta')
     reproducirSonidoTecladoWebAudio()
-  } else if (pasoConfig.value === 'reconfigurar') {
-    cambiarInstruccion('Selecciona una tonalidad para comenzar el nuevo ejercicio')
   } else {
-    cambiarInstruccion('Haz clic en Nuevo sonido para iniciar')
+    asegurarInstruccionPasoActual()
   }
 }
 
 const seleccionarMeta = (num) => {
   if (!metaActivada.value || panelesAjusteBloqueados.value) return
+  logger.finalizarHoverGrado('config_meta')
   metaSeleccionada.value = num
   modoActivado.value = true
+
+  logger.actualizarConfig({ meta: num })
+  logger.registrarEvento({
+    evento: 'config_meta',
+    detalle: `meta=${num}`
+  })
 
   if (pasoConfig.value === 'meta') {
     pasoConfig.value = 'modo'
     cambiarInstruccion('Selecciona una Clase de escala')
     reproducirSonidoTecladoWebAudio()
-  } else if (pasoConfig.value === 'reconfigurar') {
-    cambiarInstruccion('Selecciona una tonalidad para comenzar el nuevo ejercicio')
   } else {
-    cambiarInstruccion('Haz clic en Nuevo sonido para iniciar')
+    asegurarInstruccionPasoActual()
   }
 }
 
 const seleccionarModo = (modo) => {
   if (!modoActivado.value || panelesAjusteBloqueados.value) return
+  logger.finalizarHoverGrado('config_modo')
   modoSeleccionado.value = modo.id
   tonalidadActivada.value = true
+
+  logger.actualizarConfig({ modo: modo.nombre })
+  logger.registrarEvento({
+    evento: 'config_modo',
+    detalle: `modo_id=${modo.id};modo=${modo.nombre}`
+  })
 
   if (pasoConfig.value === 'modo') {
     pasoConfig.value = 'tonalidad'
     cambiarInstruccion('Selecciona una tonalidad')
     reproducirSonidoTecladoWebAudio()
-  } else if (pasoConfig.value === 'reconfigurar') {
-    cambiarInstruccion('Selecciona una tonalidad para comenzar el nuevo ejercicio')
   } else {
-    cambiarInstruccion('Haz clic en Nuevo sonido para iniciar')
+    asegurarInstruccionPasoActual()
   }
 }
 
-const seleccionarTonalidad = (tonalidad) => {
+const seleccionarTonalidad = async (tonalidad) => {
   if (!tonalidadActivada.value || reproduciendo.value || panelesAjusteBloqueados.value) return
+  logger.finalizarHoverGrado('config_tonalidad')
   tonalidadSeleccionada.value = tonalidad.id
   tonicaSemitonoActual.value = tonalidad.semitono
+  if (pasoConfig.value === 'reconfigurar') {
+    limpiarMarcasInicio()
+    reiniciarReloj()
+    evaluacion.reiniciarEvaluacion()
+    numPreguntaActual = 0
+    intentoEnPregunta = 1
+  }
   pasoConfig.value = 'listo'
-  cambiarInstruccion('Haz clic en Nuevo sonido para iniciar')
+  cambiarInstruccion(obtenerInstruccionListo())
 
+  const nombreTonalidad = obtenerNombreTonalidadActual()
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
-  oirEscalaTonalidad(tonalidad.semitono, modoActual)
+  logger.actualizarConfig({
+    modo: obtenerNombreModoActual(),
+    tonalidad: nombreTonalidad
+  })
+  logger.registrarEvento({
+    evento: 'config_tonalidad',
+    detalle: `tonalidad_id=${tonalidad.id};semitono=${tonalidad.semitono}`
+  })
+
+  const inicioEscala = ahoraPerf()
+  await oirEscalaTonalidad(tonalidad.semitono, modoActual)
+  if (fase.value !== 'juego') return
+  logger.registrarEvento({
+    evento: 'scale_preview_end',
+    duracion_audio_ms: Math.round(ahoraPerf() - inicioEscala),
+    detalle: `tonalidad=${nombreTonalidad}`
+  })
 }
 
 const manejarOirTonalidad = async () => {
   if (tonalidadSeleccionada.value === null || reproduciendo.value) return
+  logger.finalizarHoverGrado('oir_tonalidad')
+  const enResolucionActiva = juegoIniciado.value && pasoConfig.value === 'listo' && !metaAlcanzada.value
+  if (enResolucionActiva) {
+    evaluacion.registrarConsultaTonica()
+  }
+  const latenciaAntes = ejercicioActivo.value ? evaluacion.obtenerLatenciaActualMs() : null
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
   reproduciendo.value = true
+  const inicioAudio = ahoraPerf()
   try {
     await reproducirAcordeTonica(tonicaSemitonoActual.value, modoActual, 1200)
   } finally {
+    const duracionAudioMs = Math.round(ahoraPerf() - inicioAudio)
     reproduciendo.value = false
+    if (ejercicioActivo.value) {
+      evaluacion.registrarAudioBloqueoIntento(duracionAudioMs)
+    }
+    const bloqueoTotal = ejercicioActivo.value
+      ? evaluacion.obtenerLatenciaActualMs().audioBloqueoMs
+      : ''
+    logger.registrarConsultaTonicaEvento({
+      duracionAudioMs,
+      numPregunta: juegoIniciado.value ? numPreguntaActual : '',
+      intento: juegoIniciado.value ? intentoEnPregunta : '',
+      latenciaMs: latenciaAntes ? latenciaAntes.latenciaMs : '',
+      audioBloqueoMs: bloqueoTotal
+    })
   }
 }
 
@@ -303,10 +440,16 @@ const generarEjercicio = () => {
 
 const tocarEjercicio = async (nuevaSecuencia = false) => {
   if (reproduciendo.value) return
+  logger.finalizarHoverGrado(nuevaSecuencia ? 'nuevo_sonido' : 'repetir_sonido')
   if (nuevaSecuencia) {
     listaGradosEjercicio.value = generarEjercicio()
   }
   if (!listaGradosEjercicio.value.length) return
+
+  const latenciaAntesRepeticion = !nuevaSecuencia && ejercicioActivo.value
+    ? evaluacion.obtenerLatenciaActualMs()
+    : null
+  const inicioAudio = ahoraPerf()
 
   reproduciendo.value = true
   ejercicioActivo.value = true
@@ -346,35 +489,76 @@ const tocarEjercicio = async (nuevaSecuencia = false) => {
     silenciarNota(semitonoAnterior)
   }
 
+  const duracionAudioMs = Math.round(ahoraPerf() - inicioAudio)
   reproduciendo.value = false
 
   const mensaje = listaGradosEjercicio.value.length === 1
     ? 'Ubica el sonido ? frente a un grado'
     : 'Ubica cada sonido ? frente a un grado'
   cambiarInstruccion(mensaje)
+
+  const secuenciaRomana = listaGradosEjercicio.value.map(g => NOMBRES_ROMANOS_OCTAVA[g]).join('-')
+  if (nuevaSecuencia) {
+    evaluacion.marcarInicioRespuesta()
+    logger.registrarEvento({
+      evento: 'question_presented',
+      duracion_audio_ms: duracionAudioMs,
+      num_pregunta: numPreguntaActual,
+      intento: intentoEnPregunta,
+      grado_real: listaGradosEjercicio.value.length === 1 ? listaGradosEjercicio.value[0] + 1 : '',
+      polaridad_real: listaGradosEjercicio.value.length === 1 ? polaridadCategorica(listaGradosEjercicio.value[0] + 1) : '',
+      detalle: `grados=${secuenciaRomana}`
+    })
+  } else {
+    evaluacion.registrarAudioBloqueoIntento(duracionAudioMs)
+    const bloqueoTotal = evaluacion.obtenerLatenciaActualMs().audioBloqueoMs
+    logger.registrarEvento({
+      evento: 'question_repeated',
+      duracion_audio_ms: duracionAudioMs,
+      latencia_respuesta_ms: latenciaAntesRepeticion ? latenciaAntesRepeticion.latenciaMs : '',
+      audio_bloqueo_ms: bloqueoTotal,
+      num_pregunta: numPreguntaActual,
+      intento: intentoEnPregunta,
+      detalle: `grados=${secuenciaRomana}`
+    })
+  }
 }
 
 const manejarNuevoSonido = () => {
   if (pasoConfig.value !== 'listo' || reproduciendo.value) return
+  if (!juegoIniciado.value) {
+    logger.marcarInicioResolucion(`serie=${serieSeleccionada.value};meta=${metaSeleccionada.value}`)
+  }
   juegoIniciado.value = true
+  numPreguntaActual++
+  intentoEnPregunta = 1
   iniciarReloj()
   tocarEjercicio(true)
 }
 
 const manejarRepetirSonido = () => {
   if (pasoConfig.value !== 'listo' || reproduciendo.value || !listaGradosEjercicio.value.length) return
+  evaluacion.registrarRepeticion()
   tocarEjercicio(false)
 }
 
 const reiniciarTablero = () => {
   if (reproduciendo.value) return
+  logger.finalizarHoverGrado('reiniciar')
 
-  if (juegoIniciado.value && !metaAlcanzada.value && (aciertos.value > 0 || fallos.value > 0)) {
-    guardarRegistroSesion(construirRegistroSesion(false))
+  if (juegoIniciado.value && !metaAlcanzada.value) {
+    if (aciertos.value > 0 || fallos.value > 0) {
+      registrarYSalvarSesion(false, 'reiniciado')
+    } else {
+      logger.registrarEvento({ evento: 'exercise_reset', detalle: 'sin_respuestas=1' })
+    }
   }
 
   limpiarMarcasInicio()
   reiniciarReloj()
+  evaluacion.reiniciarEvaluacion()
+  numPreguntaActual = 0
+  intentoEnPregunta = 1
   columnaActivaDial.value = null
   dialAzulActivo.value = null
   hoverColumna.value = null
@@ -399,6 +583,12 @@ const reiniciarTablero = () => {
   metaSeleccionada.value = null
   modoSeleccionado.value = null
   tonalidadSeleccionada.value = null
+
+  logger.iniciarCicloEjercicio({
+    modulo: 'grados',
+    fase: 'configuracion',
+    mantenerConfig: false
+  })
 
   cambiarInstruccion('Selecciona el tamaño de la serie')
   reproducirSonidoTecladoWebAudio()
@@ -426,6 +616,13 @@ const finalizarSesionAlcanzada = () => {
 
   pasoConfig.value = 'reconfigurar'
   metaAlcanzada.value = false
+
+  logger.iniciarCicloEjercicio({
+    modulo: 'grados',
+    fase: 'reconfiguracion',
+    mantenerConfig: true
+  })
+
   cambiarInstruccion('Selecciona una tonalidad para comenzar el nuevo ejercicio')
   reproducirSonidoTecladoWebAudio()
 }
@@ -434,10 +631,18 @@ const finalizarSesionAlcanzada = () => {
 const hoverGrado = (indiceGrado) => {
   if (tecladoBloqueado.value) return
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
+  const semitono = calcularSemitono(indiceGrado, tonicaSemitonoActual.value, modoActual)
   tocarGrado(indiceGrado, tonicaSemitonoActual.value, modoActual, true)
+  logger.iniciarHoverGrado({
+    gradoIdx: indiceGrado,
+    semitono,
+    numPregunta: juegoIniciado.value ? numPreguntaActual : '',
+    intento: juegoIniciado.value ? intentoEnPregunta : ''
+  })
 }
 
 const salirGrado = (indiceGrado) => {
+  logger.finalizarHoverGrado('mouseleave')
   if (tecladoBloqueado.value) return
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
   const semitono = calcularSemitono(indiceGrado, tonicaSemitonoActual.value, modoActual)
@@ -483,7 +688,7 @@ const salirCirculoRespuesta = ({ colIndex, gradoIndex }) => {
   }
 }
 
-const seleccionarCirculoRespuesta = ({ colIndex, gradoIndex }) => {
+const seleccionarCirculoRespuesta = ({ colIndex, gradoIndex, metodo = 'click' }) => {
   if (!tableroInteractivo.value) return
   if (gradopPosiciones.value[colIndex]?.acertado) return
 
@@ -492,16 +697,29 @@ const seleccionarCirculoRespuesta = ({ colIndex, gradoIndex }) => {
   gradosActivosSonando.value = []
   resetTeclado()
 
-  asignarRespuesta(colIndex, gradoIndex)
+  asignarRespuesta(colIndex, gradoIndex, metodo)
 }
 
-const asignarRespuesta = (colIndex, gradoIndex) => {
+const asignarRespuesta = (colIndex, gradoIndex, metodo = 'click') => {
   const item = gradopPosiciones.value[colIndex]
   if (!item || item.acertado) return
 
+  const latenciaParcial = evaluacion.obtenerLatenciaActualMs()
   item.gradoAsignado = gradoIndex
   item.left = COLUMNA_LEFT_INICIAL + colIndex * COLUMNA_PASO_X
   item.top = TOPS_GRADOS[gradoIndex]
+
+  logger.registrarEvento({
+    evento: 'note_placed',
+    latencia_respuesta_ms: latenciaParcial.latenciaMs,
+    audio_bloqueo_ms: latenciaParcial.audioBloqueoMs,
+    num_pregunta: numPreguntaActual,
+    intento: intentoEnPregunta,
+    columna: colIndex + 1,
+    grado_resp: gradoIndex + 1,
+    polaridad_resp: polaridadCategorica(gradoIndex + 1),
+    detalle: `metodo=${metodo}`
+  })
 
   const tam = listaGradosEjercicio.value.length
   let todasUbicadas = true
@@ -521,6 +739,38 @@ const evaluarRespuestas = async () => {
   evaluando.value = true
   const tam = listaGradosEjercicio.value.length
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
+  const tiempos = evaluacion.capturarTiemposRespuesta()
+
+  // Registrar telemetría por nota únicamente para las columnas aún no acertadas en este intento
+  for (let i = 0; i < tam; i++) {
+    const item = gradopPosiciones.value[i]
+    if (!item.acertado) {
+      const resultado = evaluacion.registrarRespuestaNota({
+        modulo: 'grados',
+        gradoRealIdx: listaGradosEjercicio.value[i],
+        gradoRespondidoIdx: item.gradoAsignado,
+        tiempoRespuestaSeg: tiempos.tiempoBrutoSeg,
+        intentoEnPregunta,
+        numPregunta: numPreguntaActual
+      })
+
+      logger.registrarEvento({
+        evento: 'attempt_evaluated',
+        latencia_respuesta_ms: tiempos.tiempoBrutoMs,
+        audio_bloqueo_ms: tiempos.audioBloqueoMs,
+        num_pregunta: numPreguntaActual,
+        intento: intentoEnPregunta,
+        columna: i + 1,
+        grado_real: listaGradosEjercicio.value[i] + 1,
+        grado_resp: item.gradoAsignado + 1,
+        polaridad_real: resultado.polaridadReal,
+        polaridad_resp: resultado.polaridadRespondida,
+        tipo_error: resultado.tipoError,
+        penalizacion: resultado.penalizacion,
+        detalle: `latencia_neta_ms=${tiempos.tiempoNetoMs}`
+      })
+    }
+  }
 
   let correctos = 0
   for (let i = 0; i < tam; i++) {
@@ -547,6 +797,7 @@ const evaluarRespuestas = async () => {
     mensaje += '.'
     cambiarInstruccion(mensaje)
 
+    const inicioFeedback = ahoraPerf()
     for (let i = 0; i < tam; i++) {
       if (fase.value !== 'juego') return
       const grado = listaGradosEjercicio.value[i]
@@ -568,10 +819,18 @@ const evaluarRespuestas = async () => {
     gradosActivosSonando.value = []
     resetTeclado()
 
+    logger.registrarEvento({
+      evento: 'feedback_completed',
+      duracion_audio_ms: Math.round(ahoraPerf() - inicioFeedback),
+      num_pregunta: numPreguntaActual,
+      intento: intentoEnPregunta,
+      detalle: 'resultado=acierto'
+    })
+
     if (metaSeleccionada.value && aciertos.value >= metaSeleccionada.value) {
       metaAlcanzada.value = true
       detenerReloj()
-      guardarRegistroSesion(construirRegistroSesion(true))
+      registrarYSalvarSesion(true, 'completado')
 
       await new Promise(resolve => setTimeout(resolve, 600))
       if (fase.value !== 'juego') return
@@ -611,6 +870,8 @@ const evaluarRespuestas = async () => {
       ? 'Reubica los grados devueltos.'
       : 'Intenta con otro grado.'
     cambiarInstruccion(mensajeError)
+    intentoEnPregunta++
+    evaluacion.marcarInicioRespuesta()
   }
 
   evaluando.value = false
@@ -631,6 +892,7 @@ const entrarAlMenu = () => {
 
   precargarSonidos()
   actualizarFechaRegistro()
+  logger.iniciarSesion(nombreUsuario.value.trim())
   fase.value = 'menu'
 }
 
@@ -639,25 +901,33 @@ const iniciarEjercicioIntroductorio = () => {
   detenerReloj()
   detenerTodoAudio()
   detenerSonidoTecladoWebAudio()
+  logger.registrarAbandonoActivo(null)
+  introDesdeCambioModulo.value = false
   fase.value = 'introductorio'
 }
 
 const volverAPreparatorio = () => {
+  logger.finalizarHoverGrado('cambio_modulo')
   if (juegoIniciado.value && !metaAlcanzada.value && (aciertos.value > 0 || fallos.value > 0)) {
-    guardarRegistroSesion(construirRegistroSesion(false))
+    registrarYSalvarSesion(false, 'cambio_modulo')
   }
   detenerReloj()
   detenerTodoAudio()
   detenerSonidoTecladoWebAudio()
   evaluando.value = false
+  logger.registrarAbandonoActivo(null)
+  introDesdeCambioModulo.value = true
   fase.value = 'introductorio'
 }
 
-const iniciarEjerciciosGrados = async () => {
+const iniciarEjerciciosGrados = async (esCambioDesdeIntro = false) => {
   precargarSonidos()
   metaAlcanzada.value = false
   limpiarMarcasInicio()
   reiniciarReloj()
+  evaluacion.reiniciarEvaluacion()
+  numPreguntaActual = 0
+  intentoEnPregunta = 1
   actualizarFechaRegistro()
   fase.value = 'juego'
   pasoConfig.value = 'serie'
@@ -679,10 +949,29 @@ const iniciarEjerciciosGrados = async () => {
   fallos.value = 0
   gradopPosiciones.value = crearGradopPosicionesIniciales()
 
+  logger.iniciarCicloEjercicio({
+    modulo: 'grados',
+    fase: 'configuracion',
+    mantenerConfig: false,
+    motivo: esCambioDesdeIntro ? 'switch' : 'enter'
+  })
+
+  logger.registrarAbandonoActivo(() => {
+    if (fase.value === 'juego' && juegoIniciado.value && !metaAlcanzada.value) {
+      registrarYSalvarSesion(false, 'abandonado', true)
+    }
+  })
+
   // Garantiza que BarraEncabezado esté montado si venimos desde el Ejercicio Introductorio
   await nextTick()
   cambiarInstruccion('Selecciona el tamaño de la serie')
   reproducirSonidoTecladoWebAudio()
+}
+
+const manejarLimpiarHistorial = () => {
+  if (limpiarHistorial()) {
+    logger.limpiarEventosLocales()
+  }
 }
 </script>
 
@@ -692,9 +981,14 @@ const iniciarEjerciciosGrados = async () => {
       v-if="fase === 'introductorio'"
       :nombre-usuario="nombreUsuario"
       :registros="registros"
-      @finalizar="iniciarEjerciciosGrados"
+      :desde-cambio-modulo="introDesdeCambioModulo"
+      :cantidad-eventos="logger.eventosLocales.value.length"
+      @finalizar="iniciarEjerciciosGrados(true)"
       @guardar-registro="guardarRegistroSesion"
-      @limpiar-historial="limpiarHistorial"
+      @limpiar-historial="manejarLimpiarHistorial"
+      @exportar-csv="exportarCSV"
+      @exportar-eventos-csv="logger.exportarEventosCSV"
+      @exportar-json="exportarJSON"
     />
 
     <template v-else>
@@ -731,7 +1025,11 @@ const iniciarEjerciciosGrados = async () => {
       <PanelRegistroHistorial
         v-if="fase === 'juego'"
         :registros="registros"
-        @limpiar="limpiarHistorial"
+        :cantidad-eventos="logger.eventosLocales.value.length"
+        @limpiar="manejarLimpiarHistorial"
+        @exportar-csv="exportarCSV"
+        @exportar-eventos-csv="logger.exportarEventosCSV"
+        @exportar-json="exportarJSON"
       />
 
       <!-- Tonalidades -->
@@ -843,7 +1141,7 @@ const iniciarEjerciciosGrados = async () => {
           v-else-if="fase === 'menu'"
           :nombre-usuario="nombreUsuario"
           @ir-introductorio="iniciarEjercicioIntroductorio"
-          @ir-grados="iniciarEjerciciosGrados"
+          @ir-grados="iniciarEjerciciosGrados(false)"
         />
       </template>
     </template>

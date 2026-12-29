@@ -83,7 +83,7 @@ const soltarEnGrado = (colIndex, gradoIndex) => {
   if (!props.interactivo) return
   if (columnaArrastrando.value !== colIndex) return
   columnaArrastrando.value = null
-  emit('seleccionar-circulo', { colIndex, gradoIndex })
+  emit('seleccionar-circulo', { colIndex, gradoIndex, metodo: 'drag' })
 }
 
 const limpiarArrastre = () => {
@@ -93,7 +93,7 @@ const limpiarArrastre = () => {
 const clickCirculoGrado = (colIndex, gradoIndex) => {
   if (!props.interactivo) return
   if (props.gradopPosiciones[colIndex]?.acertado) return
-  emit('seleccionar-circulo', { colIndex, gradoIndex })
+  emit('seleccionar-circulo', { colIndex, gradoIndex, metodo: 'click' })
 }
 
 const esColumnaVisible = (col) => {

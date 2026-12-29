@@ -58,6 +58,16 @@ export const RESOLUCIONES_GRADOS_INTRO = {
   6: [6, 7]           // VII -> VIII
 }
 
+// Parámetros del Algoritmo 1: Evaluación Tonal Categórica y Simétrica
+// Nota: kRef, lambda1 y lambda2 pueden ajustarse aquí sin alterar la recolección de datos brutos.
+export const PARAMS_EVALUACION_TONAL = {
+  alpha: 0.30,   // Penalización error intra-categoría (misma polaridad armónica)
+  gamma: 1.00,   // Penalización error inter-categoría (polaridad armónica opuesta)
+  kRef: 1,       // Consultas de referencia al botón Tónica sin penalización
+  lambda1: 0.05, // Peso del exceso de consultas al botón Tónica
+  lambda2: 0.01  // Peso del tiempo promedio de respuesta (en segundos)
+}
+
 // Posiciones del encabezado de instrucciones según el paso de configuración
 export const POSICIONES_ENCABEZADO = {
   serie: { top: '42px', left: '10px' },
@@ -75,3 +85,90 @@ export const COLUMNA_PASO_X = 39
 export const GRADOP_TOP_INICIAL = 145
 
 export const CLAVE_STORAGE_REGISTROS = 'gradosweb_registros'
+
+// Configuración del sistema de logging para investigación (2 CSVs: eventos + sesiones)
+export const APP_VERSION = '2.0.0'
+export const LOG_SCHEMA_VERSION = '1.0'
+export const CLAVE_STORAGE_LOG_EVENTOS = 'gradosweb_log_eventos'
+export const CLAVE_STORAGE_LOG_COLA = 'gradosweb_log_cola_pendiente'
+
+// Columnas canónicas de eventos.csv (1 fila por evento cronológico)
+export const ENCABEZADOS_CSV_EVENTOS = [
+  'schema_version',
+  'app_version',
+  'session_id',
+  'exercise_id',
+  'seq',
+  'timestamp_iso',
+  'usuario',
+  'modulo',
+  'fase_actividad',
+  'evento',
+  't_sesion_ms',
+  't_fase_ms',
+  'dt_evento_ms',
+  'latencia_respuesta_ms',
+  'duracion_audio_ms',
+  'audio_bloqueo_ms',
+  'ts',
+  'meta',
+  'modo',
+  'tonalidad',
+  'num_pregunta',
+  'intento',
+  'columna',
+  'grado_real',
+  'grado_resp',
+  'polaridad_real',
+  'polaridad_resp',
+  'tipo_error',
+  'penalizacion',
+  'detalle'
+]
+
+// Columnas canónicas de sesiones.csv (1 fila resumen por ejercicio)
+export const ENCABEZADOS_CSV_SESIONES = [
+  'schema_version',
+  'app_version',
+  'session_id',
+  'exercise_id',
+  'id',
+  'usuario',
+  'modulo',
+  'fecha',
+  'hora',
+  'timestamp_inicio_iso',
+  'timestamp_fin_iso',
+  'estado_fin',
+  'completado',
+  'ts',
+  'meta',
+  'modo',
+  'tonalidad',
+  'aciertos_ejercicios',
+  'errores_ejercicios',
+  'eficiencia',
+  'tiempo_total',
+  'tiempo_config_ms',
+  'tiempo_resolucion_ms',
+  'k_hover_grados_config',
+  'k_hover_grados_resolucion',
+  'tiempo_hover_grados_ms',
+  'N_notas',
+  'aciertos_exactos',
+  'errores_intra',
+  'errores_inter',
+  'suma_ei',
+  'k_tonica_config',
+  'k_tonica',
+  'k_repetir',
+  't_prom_seg',
+  't_prom_neto_seg',
+  'IPT',
+  'IAET',
+  'alpha',
+  'gamma',
+  'k_ref',
+  'lambda1',
+  'lambda2'
+]

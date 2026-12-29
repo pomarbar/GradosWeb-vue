@@ -30,7 +30,7 @@ defineProps({
   position: absolute;
   left: 291px;
   top: 585px;
-  width: 535px;
+  width: 657px;
   display: flex;
   align-items: center;
   justify-content: center;

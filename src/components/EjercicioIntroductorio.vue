@@ -2,6 +2,8 @@
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useAudioGrados } from '../composables/useAudioGrados'
 import { useCronometro } from '../composables/useCronometro'
+import { useEvaluacionTonal, polaridadCategorica } from '../composables/useEvaluacionTonal'
+import { useUserLogger } from '../composables/useUserLogger'
 import {
   METAS,
   MODOS,
@@ -28,10 +30,18 @@ const props = defineProps({
   registros: {
     type: Array,
     default: () => []
+  },
+  desdeCambioModulo: {
+    type: Boolean,
+    default: false
+  },
+  cantidadEventos: {
+    type: Number,
+    default: 0
   }
 })
 
-const emit = defineEmits(['finalizar', 'guardar-registro', 'limpiar-historial'])
+const emit = defineEmits(['finalizar', 'guardar-registro', 'limpiar-historial', 'exportar-csv', 'exportar-eventos-csv', 'exportar-json'])
 
 const BASE_URL = import.meta.env.BASE_URL
 
@@ -66,6 +76,11 @@ const {
   reiniciarReloj,
   limpiarMarcasInicio
 } = useCronometro()
+
+const evaluacion = useEvaluacionTonal()
+const logger = useUserLogger()
+let numPreguntaActual = 0
+const ahoraPerf = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())
 
 let cancelado = false
 const esperar = (ms) => new Promise(resolve => setTimeout(resolve, ms))
@@ -184,7 +199,12 @@ const puedeResponderPregunta = computed(() => {
   )
 })
 
-// Nombre formateado de la tonalidad para el historial en localStorage
+// Nombre formateado del modo y la tonalidad para el historial
+const obtenerNombreModoActual = () => {
+  const m = MODOS.find(item => item.id === modoSeleccionado.value)
+  return m ? m.nombre : ''
+}
+
 const obtenerNombreTonalidadActual = () => {
   const t = TONALIDADES.find(ton => ton.id === tonalidadSeleccionada.value)
   if (!t) return ''
@@ -193,89 +213,198 @@ const obtenerNombreTonalidadActual = () => {
   return `${nombreTon} ${sufijoModo}`
 }
 
-const construirRegistroSesion = (completado) => {
+const construirRegistroSesion = (completado, estadoFin = completado ? 'completado' : 'reiniciado') => {
   const totalIntentos = aciertos.value + fallos.value
   const porcEficiencia = totalIntentos > 0
     ? Math.round((aciertos.value / totalIntentos) * 100)
     : (completado ? 100 : 0)
+  const resumenEval = evaluacion.obtenerResumenEvaluacion()
+  const metricasLog = logger.obtenerMetricasEjercicioActual()
 
   return {
     id: Date.now(),
+    schema_version: metricasLog.schema_version,
+    app_version: metricasLog.app_version,
+    session_id: metricasLog.session_id,
+    exercise_id: metricasLog.exercise_id,
+    timestamp_inicio_iso: metricasLog.timestamp_inicio_iso,
+    timestamp_fin_iso: metricasLog.timestamp_fin_iso,
+    estado_fin: estadoFin,
+    usuario: props.nombreUsuario.trim(),
+    modulo: 'Módulo Introductorio',
     fecha: fechaInicioEjercicio.value,
     hora: horaInicioEjercicio.value,
     completado,
     ts: 'Intro',
     meta: metaSeleccionada.value,
+    modo: obtenerNombreModoActual(),
     tonalidad: obtenerNombreTonalidadActual(),
     errores: fallos.value,
     aciertos: aciertos.value,
     eficiencia: porcEficiencia + '%',
-    tiempo: reloj.value
+    tiempo: reloj.value,
+    tiempo_config_ms: metricasLog.tiempo_config_ms,
+    tiempo_resolucion_ms: metricasLog.tiempo_resolucion_ms,
+    k_hover_grados_config: metricasLog.k_hover_grados_config,
+    k_hover_grados_resolucion: metricasLog.k_hover_grados_resolucion,
+    tiempo_hover_grados_ms: metricasLog.tiempo_hover_grados_ms,
+    k_tonica_config: metricasLog.k_tonica_config,
+    ipt: resumenEval.ipt,
+    iaet: resumenEval.iaet,
+    evaluacion: resumenEval
   }
 }
 
-const guardarSiIncompleto = () => {
-  if (juegoIniciado.value && !metaAlcanzada.value && (aciertos.value > 0 || fallos.value > 0)) {
-    emit('guardar-registro', construirRegistroSesion(false))
+const registrarYSalvarSesion = (completado, estadoFin, usarBeacon = false) => {
+  const registro = construirRegistroSesion(completado, estadoFin)
+  emit('guardar-registro', registro)
+  logger.registrarResumenSesion(registro, estadoFin, usarBeacon)
+}
+
+const guardarSiIncompleto = (estadoFin = 'reiniciado', usarBeacon = false) => {
+  if (juegoIniciado.value && !metaAlcanzada.value) {
+    if (aciertos.value > 0 || fallos.value > 0) {
+      registrarYSalvarSesion(false, estadoFin, usarBeacon)
+    } else {
+      logger.registrarEvento({
+        evento: estadoFin === 'reiniciado' ? 'exercise_reset' : 'exercise_abandoned',
+        detalle: `estado=${estadoFin};sin_respuestas=1`
+      })
+    }
+  }
+}
+
+const obtenerInstruccionPasoConfig = () => {
+  switch (pasoConfig.value) {
+    case 'meta':
+      return 'Selecciona un número en Meta'
+    case 'modo':
+      return 'Selecciona una Clase de escala'
+    case 'tonalidad':
+      return 'Selecciona una tonalidad'
+    case 'reconfigurar':
+      return 'Selecciona una tonalidad para comenzar el nuevo ejercicio'
+    case 'listo':
+      return 'Haz clic en Nuevo sonido para iniciar'
+    default:
+      return ''
+  }
+}
+
+const asegurarInstruccionPasoActual = () => {
+  const esperada = obtenerInstruccionPasoConfig()
+  if (esperada && instruccionTexto.value !== esperada) {
+    cambiarInstruccion(esperada)
   }
 }
 
 // Selección por paso: Meta -> Clase de escala -> Tonalidad
 const seleccionarMeta = (num) => {
   if (!metaActivada.value || panelesAjusteBloqueados.value) return
+  logger.finalizarHoverGrado('config_meta')
   metaSeleccionada.value = num
   modoActivado.value = true
+
+  logger.actualizarConfig({ meta: num })
+  logger.registrarEvento({
+    evento: 'config_meta',
+    detalle: `meta=${num}`
+  })
 
   if (pasoConfig.value === 'meta') {
     pasoConfig.value = 'modo'
     cambiarInstruccion('Selecciona una Clase de escala')
     reproducirSonidoTecladoWebAudio()
-  } else if (pasoConfig.value === 'reconfigurar') {
-    cambiarInstruccion('Selecciona una tonalidad para comenzar el nuevo ejercicio')
   } else {
-    cambiarInstruccion('Haz clic en Nuevo sonido para iniciar')
+    asegurarInstruccionPasoActual()
   }
 }
 
 const seleccionarModo = (modo) => {
   if (!modoActivado.value || panelesAjusteBloqueados.value) return
+  logger.finalizarHoverGrado('config_modo')
   modoSeleccionado.value = modo.id
   tonalidadActivada.value = true
+
+  logger.actualizarConfig({ modo: modo.nombre })
+  logger.registrarEvento({
+    evento: 'config_modo',
+    detalle: `modo_id=${modo.id};modo=${modo.nombre}`
+  })
 
   if (pasoConfig.value === 'modo') {
     pasoConfig.value = 'tonalidad'
     cambiarInstruccion('Selecciona una tonalidad')
     reproducirSonidoTecladoWebAudio()
-  } else if (pasoConfig.value === 'reconfigurar') {
-    cambiarInstruccion('Selecciona una tonalidad para comenzar el nuevo ejercicio')
   } else {
-    cambiarInstruccion('Haz clic en Nuevo sonido para iniciar')
+    asegurarInstruccionPasoActual()
   }
 }
 
-const seleccionarTonalidad = (tonalidad) => {
+const seleccionarTonalidad = async (tonalidad) => {
   if (!tonalidadActivada.value || reproduciendo.value || panelesAjusteBloqueados.value) return
+  logger.finalizarHoverGrado('config_tonalidad')
   tonalidadSeleccionada.value = tonalidad.id
   tonicaSemitonoActual.value = tonalidad.semitono
   if (pasoConfig.value === 'reconfigurar') {
     limpiarMarcasInicio()
     reiniciarReloj()
+    evaluacion.reiniciarEvaluacion()
+    numPreguntaActual = 0
   }
   pasoConfig.value = 'listo'
   cambiarInstruccion('Haz clic en Nuevo sonido para iniciar')
 
+  const nombreTonalidad = obtenerNombreTonalidadActual()
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
-  oirEscalaTonalidad(tonalidad.semitono, modoActual)
+  logger.actualizarConfig({
+    modo: obtenerNombreModoActual(),
+    tonalidad: nombreTonalidad
+  })
+  logger.registrarEvento({
+    evento: 'config_tonalidad',
+    detalle: `tonalidad_id=${tonalidad.id};semitono=${tonalidad.semitono}`
+  })
+
+  const inicioEscala = ahoraPerf()
+  await oirEscalaTonalidad(tonalidad.semitono, modoActual)
+  if (cancelado) return
+  logger.registrarEvento({
+    evento: 'scale_preview_end',
+    duracion_audio_ms: Math.round(ahoraPerf() - inicioEscala),
+    detalle: `tonalidad=${nombreTonalidad}`
+  })
 }
 
 const manejarOirTonalidad = async () => {
   if (tonalidadSeleccionada.value === null || reproduciendo.value) return
+  logger.finalizarHoverGrado('oir_tonalidad')
+  const enResolucionActiva = juegoIniciado.value && pasoConfig.value === 'listo' && !metaAlcanzada.value
+  if (enResolucionActiva) {
+    evaluacion.registrarConsultaTonica()
+  }
+  const latenciaAntes = esperandoRespuesta.value ? evaluacion.obtenerLatenciaActualMs() : null
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
   reproduciendo.value = true
+  const inicioAudio = ahoraPerf()
   try {
     await reproducirAcordeTonica(tonicaSemitonoActual.value, modoActual, 1200)
   } finally {
+    const duracionAudioMs = Math.round(ahoraPerf() - inicioAudio)
     reproduciendo.value = false
+    if (esperandoRespuesta.value) {
+      evaluacion.registrarAudioBloqueoIntento(duracionAudioMs)
+    }
+    const bloqueoTotal = esperandoRespuesta.value
+      ? evaluacion.obtenerLatenciaActualMs().audioBloqueoMs
+      : ''
+    logger.registrarConsultaTonicaEvento({
+      duracionAudioMs,
+      numPregunta: juegoIniciado.value ? numPreguntaActual : '',
+      intento: juegoIniciado.value ? 1 : '',
+      latenciaMs: latenciaAntes ? latenciaAntes.latenciaMs : '',
+      audioBloqueoMs: bloqueoTotal
+    })
   }
 }
 
@@ -297,6 +426,12 @@ const resaltarGradoYTecla = (grado, modoActual) => {
 
 const tocarPregunta = async (nuevaPregunta = false) => {
   if (reproduciendo.value || cancelado) return
+  logger.finalizarHoverGrado(nuevaPregunta ? 'nuevo_sonido' : 'repetir_sonido')
+
+  const latenciaAntesRepeticion = !nuevaPregunta && esperandoRespuesta.value
+    ? evaluacion.obtenerLatenciaActualMs()
+    : null
+  const inicioAudio = ahoraPerf()
 
   if (nuevaPregunta) {
     resetTeclado()
@@ -329,23 +464,61 @@ const tocarPregunta = async (nuevaPregunta = false) => {
   if (cancelado) return
 
   silenciarNota(semitono, !yaRevelado)
+  const duracionAudioMs = Math.round(ahoraPerf() - inicioAudio)
   preguntaSonando.value = false
   reproduciendo.value = false
 
+  const gradoHumano = gradoActual.value + 1
+  const nombreRomano = NOMBRES_ROMANOS_OCTAVA[gradoActual.value]
   if (nuevaPregunta) {
-    cambiarInstruccion('¿Es Tónica o Fuera de Tónica?')
+    cambiarInstruccion('¿Suena Tónica o Fuera de Tónica?')
+    evaluacion.marcarInicioRespuesta()
+    logger.registrarEvento({
+      evento: 'question_presented',
+      duracion_audio_ms: duracionAudioMs,
+      num_pregunta: numPreguntaActual,
+      intento: 1,
+      columna: 1,
+      grado_real: gradoHumano,
+      polaridad_real: polaridadCategorica(gradoHumano),
+      detalle: `grado=${nombreRomano}`
+    })
+  } else {
+    if (esperandoRespuesta.value) {
+      evaluacion.registrarAudioBloqueoIntento(duracionAudioMs)
+    }
+    const bloqueoTotal = esperandoRespuesta.value
+      ? evaluacion.obtenerLatenciaActualMs().audioBloqueoMs
+      : ''
+    logger.registrarEvento({
+      evento: 'question_repeated',
+      duracion_audio_ms: duracionAudioMs,
+      latencia_respuesta_ms: latenciaAntesRepeticion ? latenciaAntesRepeticion.latenciaMs : '',
+      audio_bloqueo_ms: bloqueoTotal,
+      num_pregunta: numPreguntaActual,
+      intento: 1,
+      columna: 1,
+      grado_real: gradoHumano,
+      polaridad_real: polaridadCategorica(gradoHumano),
+      detalle: `grado=${nombreRomano};revelado=${yaRevelado ? 1 : 0}`
+    })
   }
 }
 
 const manejarNuevoSonido = () => {
   if (pasoConfig.value !== 'listo' || reproduciendo.value || metaAlcanzada.value) return
+  if (!juegoIniciado.value) {
+    logger.marcarInicioResolucion(`meta=${metaSeleccionada.value}`)
+  }
   juegoIniciado.value = true
+  numPreguntaActual++
   iniciarReloj()
   tocarPregunta(true)
 }
 
 const manejarRepetirSonido = () => {
   if (!puedeRepetirPregunta.value) return
+  evaluacion.registrarRepeticion()
   tocarPregunta(false)
 }
 
@@ -358,6 +531,31 @@ const responder = async (tipoRespuesta) => {
   const acerto = (tipoRespuesta === 'tonica') === esTonica
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
   const nombreRomano = NOMBRES_ROMANOS_OCTAVA[grado]
+  const tiempos = evaluacion.capturarTiemposRespuesta()
+
+  const resultadoEval = evaluacion.registrarRespuestaCategorica({
+    modulo: 'introductorio',
+    gradoRealIdx: grado,
+    polaridadRespondida: tipoRespuesta === 'tonica' ? 1 : 0,
+    tiempoRespuestaSeg: tiempos.tiempoBrutoSeg,
+    intentoEnPregunta: 1,
+    numPregunta: numPreguntaActual
+  })
+
+  logger.registrarEvento({
+    evento: 'attempt_evaluated',
+    latencia_respuesta_ms: tiempos.tiempoBrutoMs,
+    audio_bloqueo_ms: tiempos.audioBloqueoMs,
+    num_pregunta: numPreguntaActual,
+    intento: 1,
+    columna: 1,
+    grado_real: grado + 1,
+    polaridad_real: resultadoEval.polaridadReal,
+    polaridad_resp: resultadoEval.polaridadRespondida,
+    tipo_error: resultadoEval.tipoError,
+    penalizacion: resultadoEval.penalizacion,
+    detalle: `respuesta=${tipoRespuesta};latencia_neta_ms=${tiempos.tiempoNetoMs}`
+  })
 
   esperandoRespuesta.value = false
   respuestaUsuario.value = tipoRespuesta
@@ -375,6 +573,7 @@ const responder = async (tipoRespuesta) => {
   const prefijo = acerto ? '¡Correcto!' : 'Incorrecto.'
   cambiarInstruccion(`${prefijo} Grado ${nombreRomano} (${etiquetaTipo}).`)
 
+  const inicioFeedback = ahoraPerf()
   if (esTonica) {
     // Grados del acorde de Tónica (I, III, V, VIII): reproducir el sonido nuevamente + acorde de Tónica
     secuenciaResolucion.value = [nombreRomano]
@@ -421,13 +620,23 @@ const responder = async (tipoRespuesta) => {
   resaltarGradoYTecla(grado, modoActual)
   reproduciendo.value = false
 
+  logger.registrarEvento({
+    evento: 'feedback_completed',
+    duracion_audio_ms: Math.round(ahoraPerf() - inicioFeedback),
+    num_pregunta: numPreguntaActual,
+    intento: 1,
+    columna: 1,
+    grado_real: grado + 1,
+    detalle: `resultado=${acerto ? 'acierto' : 'error'};resolucion=${secuenciaResolucion.value.join('->')}`
+  })
+
   // Verificar si alcanzó la meta: prepara un nuevo ejercicio manteniendo Meta, Clase de escala y Tonalidad
   // y solicita seleccionar una tonalidad (la misma u otra). La salida la realiza el usuario manualmente.
   if (metaSeleccionada.value && aciertos.value >= metaSeleccionada.value) {
     metaAlcanzada.value = true
     algunaMetaAlcanzada.value = true
     detenerReloj()
-    emit('guardar-registro', construirRegistroSesion(true))
+    registrarYSalvarSesion(true, 'completado')
 
     await esperar(600)
     if (cancelado) return
@@ -469,16 +678,26 @@ const finalizarSesionAlcanzada = () => {
 
   pasoConfig.value = 'reconfigurar'
   metaAlcanzada.value = false
+
+  logger.iniciarCicloEjercicio({
+    modulo: 'introductorio',
+    fase: 'reconfiguracion',
+    mantenerConfig: true
+  })
+
   cambiarInstruccion('Selecciona una tonalidad para comenzar el nuevo ejercicio')
   reproducirSonidoTecladoWebAudio()
 }
 
 const reiniciarTablero = () => {
   if (reproduciendo.value) return
+  logger.finalizarHoverGrado('reiniciar')
 
-  guardarSiIncompleto()
+  guardarSiIncompleto('reiniciado')
   limpiarMarcasInicio()
   reiniciarReloj()
+  evaluacion.reiniciarEvaluacion()
+  numPreguntaActual = 0
   juegoIniciado.value = false
   metaAlcanzada.value = false
   esperandoRespuesta.value = false
@@ -502,16 +721,24 @@ const reiniciarTablero = () => {
   modoSeleccionado.value = null
   tonalidadSeleccionada.value = null
 
+  logger.iniciarCicloEjercicio({
+    modulo: 'introductorio',
+    fase: 'configuracion',
+    mantenerConfig: false
+  })
+
   cambiarInstruccion('Selecciona un número en Meta')
   reproducirSonidoTecladoWebAudio()
 }
 
 const salirAEjerciciosGrados = () => {
   cancelado = true
+  logger.finalizarHoverGrado('cambio_modulo')
   detenerReloj()
   detenerTodoAudio()
   detenerSonidoTecladoWebAudio()
-  guardarSiIncompleto()
+  guardarSiIncompleto('cambio_modulo')
+  logger.registrarAbandonoActivo(null)
   emit('finalizar')
 }
 
@@ -519,10 +746,18 @@ const salirAEjerciciosGrados = () => {
 const hoverGrado = (indiceGrado) => {
   if (tecladoBloqueado.value) return
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
+  const semitono = calcularSemitono(indiceGrado, tonicaSemitonoActual.value, modoActual)
   tocarGrado(indiceGrado, tonicaSemitonoActual.value, modoActual, true)
+  logger.iniciarHoverGrado({
+    gradoIdx: indiceGrado,
+    semitono,
+    numPregunta: juegoIniciado.value ? numPreguntaActual : '',
+    intento: juegoIniciado.value ? 1 : ''
+  })
 }
 
 const salirGrado = (indiceGrado) => {
+  logger.finalizarHoverGrado('mouseleave')
   if (tecladoBloqueado.value) return
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
   const semitono = calcularSemitono(indiceGrado, tonicaSemitonoActual.value, modoActual)
@@ -532,6 +767,17 @@ const salirGrado = (indiceGrado) => {
 
 onMounted(async () => {
   actualizarFechaRegistro()
+  logger.iniciarCicloEjercicio({
+    modulo: 'introductorio',
+    fase: 'configuracion',
+    mantenerConfig: false,
+    motivo: props.desdeCambioModulo ? 'switch' : 'enter'
+  })
+  logger.registrarAbandonoActivo(() => {
+    if (juegoIniciado.value && !metaAlcanzada.value) {
+      registrarYSalvarSesion(false, 'abandonado', true)
+    }
+  })
   await nextTick()
   cambiarInstruccion('Selecciona un número en Meta')
   reproducirSonidoTecladoWebAudio()
@@ -539,6 +785,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   cancelado = true
+  logger.finalizarHoverGrado('unmount')
+  logger.registrarAbandonoActivo(null)
   detenerReloj()
   detenerTodoAudio()
   detenerSonidoTecladoWebAudio()
@@ -577,7 +825,11 @@ onBeforeUnmount(() => {
 
   <PanelRegistroHistorial
     :registros="registros"
+    :cantidad-eventos="cantidadEventos"
     @limpiar="emit('limpiar-historial')"
+    @exportar-csv="emit('exportar-csv')"
+    @exportar-eventos-csv="emit('exportar-eventos-csv')"
+    @exportar-json="emit('exportar-json')"
   />
 
   <!-- Tonalidades -->
