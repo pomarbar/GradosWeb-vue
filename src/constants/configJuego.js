@@ -92,6 +92,36 @@ export const LOG_SCHEMA_VERSION = '1.0'
 export const CLAVE_STORAGE_LOG_EVENTOS = 'gradosweb_log_eventos'
 export const CLAVE_STORAGE_LOG_COLA = 'gradosweb_log_cola_pendiente'
 
+// Descripciones en español para la columna 'evento' de eventos.csv
+export const EVENTOS_LOG = {
+  INGRESA_APP: 'Ingresa a la app',
+  PULSA_REGISTRARSE: 'Pulsa el botón Registrarse',
+  PULSA_ENTRAR: 'Pulsa el botón Entrar',
+  SELECCIONA_MODULO: 'Selecciona Módulo',
+  CAMBIA_MODULO: 'Cambia de Módulo',
+  AJUSTA_SERIE: 'Ajusta Tamaño de serie',
+  AJUSTA_META: 'Ajusta Meta',
+  AJUSTA_MODO: 'Ajusta Tipo de Escala',
+  AJUSTA_TONALIDAD: 'Ajusta Tonalidad',
+  ESCUCHA_ESCALA_ACORDE: 'Escucha Escala y Acorde',
+  HOVER_GRADO: 'Hover Grado',
+  ESCUCHA_TONICA: 'Escucha Tónica',
+  INICIA_EJERCICIO: 'Inicia Ejercicio',
+  ESCUCHA_NUEVO_SONIDO: 'Escucha Nuevo Sonido',
+  ESCUCHA_NUEVA_SERIE: 'Escucha Nueva Serie',
+  REPITE_SONIDO: 'Repite Sonido',
+  REPITE_SERIE: 'Repite Serie',
+  UBICA_SONIDO: 'Ubica Sonido',
+  RESPONDE_PREGUNTA: 'Responde a Pregunta',
+  FEEDBACK_RESPUESTA: 'Feedback a respuesta',
+  REINICIA_JUEGO: 'Reinicia Juego',
+  COMPLETA_META: 'Completa Meta',
+  ABANDONA_EJERCICIO: 'Abandona Ejercicio',
+  OCULTA_PESTANA: 'Oculta Pestaña',
+  VUELVE_PESTANA: 'Vuelve a la Pestaña',
+  FINALIZA_SESION: 'Finaliza Sesión'
+}
+
 // Columnas canónicas de eventos.csv (1 fila por evento cronológico)
 export const ENCABEZADOS_CSV_EVENTOS = [
   'schema_version',

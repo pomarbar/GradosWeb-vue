@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, onMounted } from 'vue'
 import { useAudioGrados } from './composables/useAudioGrados'
 import { useCronometro } from './composables/useCronometro'
 import { useHistorialRegistros } from './composables/useHistorialRegistros'
@@ -17,7 +17,8 @@ import {
   TOTAL_COLUMNAS,
   COLUMNA_LEFT_INICIAL,
   COLUMNA_PASO_X,
-  GRADOP_TOP_INICIAL
+  GRADOP_TOP_INICIAL,
+  EVENTOS_LOG
 } from './constants/configJuego'
 
 import PantallaPortada from './components/PantallaPortada.vue'
@@ -82,6 +83,7 @@ const logger = useUserLogger()
 const introDesdeCambioModulo = ref(false)
 let numPreguntaActual = 0
 let intentoEnPregunta = 1
+let ejecucionEjercicioId = 0
 const ahoraPerf = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())
 
 // Helper uniforme para inicializar posiciones de los signos de interrogación (gradop)
@@ -178,6 +180,7 @@ const bolsaGradosPersistente = ref([0, 1, 2, 3, 4, 5, 6, 7])
 
 const panelesAjusteBloqueados = computed(() => {
   if (!juegoIniciado.value) return false
+  if (evaluando.value || reproduciendo.value || metaAlcanzada.value) return true
   if (metaSeleccionada.value && aciertos.value >= metaSeleccionada.value) {
     return false
   }
@@ -185,11 +188,11 @@ const panelesAjusteBloqueados = computed(() => {
 })
 
 const botonesTrabajoActivos = computed(() => {
-  return pasoConfig.value === 'listo' && !reproduciendo.value && !metaAlcanzada.value
+  return pasoConfig.value === 'listo' && !reproduciendo.value && !evaluando.value && !metaAlcanzada.value
 })
 
 const tecladoBloqueado = computed(() => {
-  return reproduciendo.value || ejercicioActivo.value || pasoConfig.value === 'reconfigurar'
+  return reproduciendo.value || evaluando.value || ejercicioActivo.value || pasoConfig.value === 'reconfigurar'
 })
 
 const tableroInteractivo = computed(() => {
@@ -299,7 +302,7 @@ const seleccionarSerie = (num) => {
 
   logger.actualizarConfig({ ts: num })
   logger.registrarEvento({
-    evento: 'config_serie',
+    evento: EVENTOS_LOG.AJUSTA_SERIE,
     detalle: `serie=${num}`
   })
 
@@ -320,7 +323,7 @@ const seleccionarMeta = (num) => {
 
   logger.actualizarConfig({ meta: num })
   logger.registrarEvento({
-    evento: 'config_meta',
+    evento: EVENTOS_LOG.AJUSTA_META,
     detalle: `meta=${num}`
   })
 
@@ -341,7 +344,7 @@ const seleccionarModo = (modo) => {
 
   logger.actualizarConfig({ modo: modo.nombre })
   logger.registrarEvento({
-    evento: 'config_modo',
+    evento: EVENTOS_LOG.AJUSTA_MODO,
     detalle: `modo_id=${modo.id};modo=${modo.nombre}`
   })
 
@@ -376,7 +379,7 @@ const seleccionarTonalidad = async (tonalidad) => {
     tonalidad: nombreTonalidad
   })
   logger.registrarEvento({
-    evento: 'config_tonalidad',
+    evento: EVENTOS_LOG.AJUSTA_TONALIDAD,
     detalle: `tonalidad_id=${tonalidad.id};semitono=${tonalidad.semitono}`
   })
 
@@ -384,15 +387,16 @@ const seleccionarTonalidad = async (tonalidad) => {
   await oirEscalaTonalidad(tonalidad.semitono, modoActual)
   if (fase.value !== 'juego') return
   logger.registrarEvento({
-    evento: 'scale_preview_end',
+    evento: EVENTOS_LOG.ESCUCHA_ESCALA_ACORDE,
     duracion_audio_ms: Math.round(ahoraPerf() - inicioEscala),
     detalle: `tonalidad=${nombreTonalidad}`
   })
 }
 
 const manejarOirTonalidad = async () => {
-  if (tonalidadSeleccionada.value === null || reproduciendo.value) return
+  if (tonalidadSeleccionada.value === null || reproduciendo.value || evaluando.value || metaAlcanzada.value) return
   logger.finalizarHoverGrado('oir_tonalidad')
+  const miEjecucionId = ejecucionEjercicioId
   const enResolucionActiva = juegoIniciado.value && pasoConfig.value === 'listo' && !metaAlcanzada.value
   if (enResolucionActiva) {
     evaluacion.registrarConsultaTonica()
@@ -405,20 +409,24 @@ const manejarOirTonalidad = async () => {
     await reproducirAcordeTonica(tonicaSemitonoActual.value, modoActual, 1200)
   } finally {
     const duracionAudioMs = Math.round(ahoraPerf() - inicioAudio)
-    reproduciendo.value = false
-    if (ejercicioActivo.value) {
-      evaluacion.registrarAudioBloqueoIntento(duracionAudioMs)
+    if (miEjecucionId === ejecucionEjercicioId) {
+      reproduciendo.value = false
     }
-    const bloqueoTotal = ejercicioActivo.value
-      ? evaluacion.obtenerLatenciaActualMs().audioBloqueoMs
-      : ''
-    logger.registrarConsultaTonicaEvento({
-      duracionAudioMs,
-      numPregunta: juegoIniciado.value ? numPreguntaActual : '',
-      intento: juegoIniciado.value ? intentoEnPregunta : '',
-      latenciaMs: latenciaAntes ? latenciaAntes.latenciaMs : '',
-      audioBloqueoMs: bloqueoTotal
-    })
+    if (fase.value === 'juego' && miEjecucionId === ejecucionEjercicioId) {
+      if (ejercicioActivo.value) {
+        evaluacion.registrarAudioBloqueoIntento(duracionAudioMs)
+      }
+      const bloqueoTotal = ejercicioActivo.value
+        ? evaluacion.obtenerLatenciaActualMs().audioBloqueoMs
+        : ''
+      logger.registrarConsultaTonicaEvento({
+        duracionAudioMs,
+        numPregunta: juegoIniciado.value ? numPreguntaActual : '',
+        intento: juegoIniciado.value ? intentoEnPregunta : '',
+        latenciaMs: latenciaAntes ? latenciaAntes.latenciaMs : '',
+        audioBloqueoMs: bloqueoTotal
+      })
+    }
   }
 }
 
@@ -439,13 +447,14 @@ const generarEjercicio = () => {
 }
 
 const tocarEjercicio = async (nuevaSecuencia = false) => {
-  if (reproduciendo.value) return
+  if (reproduciendo.value || evaluando.value || metaAlcanzada.value) return
   logger.finalizarHoverGrado(nuevaSecuencia ? 'nuevo_sonido' : 'repetir_sonido')
   if (nuevaSecuencia) {
     listaGradosEjercicio.value = generarEjercicio()
   }
   if (!listaGradosEjercicio.value.length) return
 
+  const miEjecucionId = ++ejecucionEjercicioId
   const latenciaAntesRepeticion = !nuevaSecuencia && ejercicioActivo.value
     ? evaluacion.obtenerLatenciaActualMs()
     : null
@@ -453,6 +462,8 @@ const tocarEjercicio = async (nuevaSecuencia = false) => {
 
   reproduciendo.value = true
   ejercicioActivo.value = true
+  hoverColumna.value = null
+  hoverGradoIndex.value = null
 
   if (nuevaSecuencia) {
     circulosIncorrectos.value.clear()
@@ -463,69 +474,81 @@ const tocarEjercicio = async (nuevaSecuencia = false) => {
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
   let semitonoAnterior = null
 
-  for (let i = 0; i < listaGradosEjercicio.value.length; i++) {
-    if (fase.value !== 'juego') return
-    const grado = listaGradosEjercicio.value[i]
+  try {
+    for (let i = 0; i < listaGradosEjercicio.value.length; i++) {
+      if (fase.value !== 'juego' || miEjecucionId !== ejecucionEjercicioId) return
+      const grado = listaGradosEjercicio.value[i]
 
+      if (semitonoAnterior !== null) {
+        silenciarNota(semitonoAnterior)
+      }
+
+      const semitono = calcularSemitono(grado, tonicaSemitonoActual.value, modoActual)
+      semitonoAnterior = semitono
+      columnaActivaDial.value = i
+
+      if (gradopPosiciones.value[i]) {
+        gradopPosiciones.value[i].visible = true
+      }
+
+      tocarNota(semitono, false)
+      await new Promise(resolve => setTimeout(resolve, 850))
+    }
+
+    if (fase.value !== 'juego' || miEjecucionId !== ejecucionEjercicioId) return
+    columnaActivaDial.value = null
+    if (semitonoAnterior !== null) {
+      silenciarNota(semitonoAnterior)
+      semitonoAnterior = null
+    }
+
+    const duracionAudioMs = Math.round(ahoraPerf() - inicioAudio)
+    reproduciendo.value = false
+
+    const mensaje = listaGradosEjercicio.value.length === 1
+      ? 'Ubica el sonido ? frente a un grado'
+      : 'Ubica cada sonido ? frente a un grado'
+    cambiarInstruccion(mensaje)
+
+    const secuenciaRomana = listaGradosEjercicio.value.map(g => NOMBRES_ROMANOS_OCTAVA[g]).join('-')
+    const esUnSoloSonido = listaGradosEjercicio.value.length === 1
+    if (nuevaSecuencia) {
+      evaluacion.marcarInicioRespuesta()
+      logger.registrarEvento({
+        evento: esUnSoloSonido ? EVENTOS_LOG.ESCUCHA_NUEVO_SONIDO : EVENTOS_LOG.ESCUCHA_NUEVA_SERIE,
+        duracion_audio_ms: duracionAudioMs,
+        num_pregunta: numPreguntaActual,
+        intento: intentoEnPregunta,
+        grado_real: esUnSoloSonido ? listaGradosEjercicio.value[0] + 1 : '',
+        polaridad_real: esUnSoloSonido ? polaridadCategorica(listaGradosEjercicio.value[0] + 1) : '',
+        detalle: `grados=${secuenciaRomana}`
+      })
+    } else {
+      evaluacion.registrarAudioBloqueoIntento(duracionAudioMs)
+      const bloqueoTotal = evaluacion.obtenerLatenciaActualMs().audioBloqueoMs
+      logger.registrarEvento({
+        evento: esUnSoloSonido ? EVENTOS_LOG.REPITE_SONIDO : EVENTOS_LOG.REPITE_SERIE,
+        duracion_audio_ms: duracionAudioMs,
+        latencia_respuesta_ms: latenciaAntesRepeticion ? latenciaAntesRepeticion.latenciaMs : '',
+        audio_bloqueo_ms: bloqueoTotal,
+        num_pregunta: numPreguntaActual,
+        intento: intentoEnPregunta,
+        detalle: `grados=${secuenciaRomana}`
+      })
+    }
+  } finally {
     if (semitonoAnterior !== null) {
       silenciarNota(semitonoAnterior)
     }
-
-    const semitono = calcularSemitono(grado, tonicaSemitonoActual.value, modoActual)
-    semitonoAnterior = semitono
-    columnaActivaDial.value = i
-
-    if (gradopPosiciones.value[i]) {
-      gradopPosiciones.value[i].visible = true
+    if (miEjecucionId === ejecucionEjercicioId) {
+      columnaActivaDial.value = null
+      reproduciendo.value = false
     }
-
-    tocarNota(semitono, false)
-    await new Promise(resolve => setTimeout(resolve, 850))
-  }
-
-  if (fase.value !== 'juego') return
-  columnaActivaDial.value = null
-  if (semitonoAnterior !== null) {
-    silenciarNota(semitonoAnterior)
-  }
-
-  const duracionAudioMs = Math.round(ahoraPerf() - inicioAudio)
-  reproduciendo.value = false
-
-  const mensaje = listaGradosEjercicio.value.length === 1
-    ? 'Ubica el sonido ? frente a un grado'
-    : 'Ubica cada sonido ? frente a un grado'
-  cambiarInstruccion(mensaje)
-
-  const secuenciaRomana = listaGradosEjercicio.value.map(g => NOMBRES_ROMANOS_OCTAVA[g]).join('-')
-  if (nuevaSecuencia) {
-    evaluacion.marcarInicioRespuesta()
-    logger.registrarEvento({
-      evento: 'question_presented',
-      duracion_audio_ms: duracionAudioMs,
-      num_pregunta: numPreguntaActual,
-      intento: intentoEnPregunta,
-      grado_real: listaGradosEjercicio.value.length === 1 ? listaGradosEjercicio.value[0] + 1 : '',
-      polaridad_real: listaGradosEjercicio.value.length === 1 ? polaridadCategorica(listaGradosEjercicio.value[0] + 1) : '',
-      detalle: `grados=${secuenciaRomana}`
-    })
-  } else {
-    evaluacion.registrarAudioBloqueoIntento(duracionAudioMs)
-    const bloqueoTotal = evaluacion.obtenerLatenciaActualMs().audioBloqueoMs
-    logger.registrarEvento({
-      evento: 'question_repeated',
-      duracion_audio_ms: duracionAudioMs,
-      latencia_respuesta_ms: latenciaAntesRepeticion ? latenciaAntesRepeticion.latenciaMs : '',
-      audio_bloqueo_ms: bloqueoTotal,
-      num_pregunta: numPreguntaActual,
-      intento: intentoEnPregunta,
-      detalle: `grados=${secuenciaRomana}`
-    })
   }
 }
 
 const manejarNuevoSonido = () => {
-  if (pasoConfig.value !== 'listo' || reproduciendo.value) return
+  if (pasoConfig.value !== 'listo' || reproduciendo.value || evaluando.value || metaAlcanzada.value) return
   if (!juegoIniciado.value) {
     logger.marcarInicioResolucion(`serie=${serieSeleccionada.value};meta=${metaSeleccionada.value}`)
   }
@@ -537,20 +560,21 @@ const manejarNuevoSonido = () => {
 }
 
 const manejarRepetirSonido = () => {
-  if (pasoConfig.value !== 'listo' || reproduciendo.value || !listaGradosEjercicio.value.length) return
+  if (pasoConfig.value !== 'listo' || reproduciendo.value || evaluando.value || metaAlcanzada.value || !listaGradosEjercicio.value.length) return
   evaluacion.registrarRepeticion()
   tocarEjercicio(false)
 }
 
 const reiniciarTablero = () => {
-  if (reproduciendo.value) return
+  if (reproduciendo.value || evaluando.value) return
+  ejecucionEjercicioId++
   logger.finalizarHoverGrado('reiniciar')
 
   if (juegoIniciado.value && !metaAlcanzada.value) {
     if (aciertos.value > 0 || fallos.value > 0) {
       registrarYSalvarSesion(false, 'reiniciado')
     } else {
-      logger.registrarEvento({ evento: 'exercise_reset', detalle: 'sin_respuestas=1' })
+      logger.registrarEvento({ evento: EVENTOS_LOG.REINICIA_JUEGO, detalle: 'sin_respuestas=1' })
     }
   }
 
@@ -565,6 +589,7 @@ const reiniciarTablero = () => {
   hoverGradoIndex.value = null
   juegoIniciado.value = false
   ejercicioActivo.value = false
+  evaluando.value = false
   metaAlcanzada.value = false
   listaGradosEjercicio.value = []
   circulosIncorrectos.value.clear()
@@ -595,12 +620,15 @@ const reiniciarTablero = () => {
 }
 
 const finalizarSesionAlcanzada = () => {
+  ejecucionEjercicioId++
   columnaActivaDial.value = null
   dialAzulActivo.value = null
   hoverColumna.value = null
   hoverGradoIndex.value = null
   juegoIniciado.value = false
   ejercicioActivo.value = false
+  evaluando.value = false
+  reproduciendo.value = false
   listaGradosEjercicio.value = []
   circulosIncorrectos.value.clear()
   gradopPosiciones.value = crearGradopPosicionesIniciales()
@@ -642,7 +670,7 @@ const hoverGrado = (indiceGrado) => {
 }
 
 const salirGrado = (indiceGrado) => {
-  logger.finalizarHoverGrado('mouseleave')
+  logger.finalizarHoverGrado('salir_cursor')
   if (tecladoBloqueado.value) return
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
   const semitono = calcularSemitono(indiceGrado, tonicaSemitonoActual.value, modoActual)
@@ -688,7 +716,7 @@ const salirCirculoRespuesta = ({ colIndex, gradoIndex }) => {
   }
 }
 
-const seleccionarCirculoRespuesta = ({ colIndex, gradoIndex, metodo = 'click' }) => {
+const seleccionarCirculoRespuesta = ({ colIndex, gradoIndex, metodo = 'clic' }) => {
   if (!tableroInteractivo.value) return
   if (gradopPosiciones.value[colIndex]?.acertado) return
 
@@ -700,7 +728,7 @@ const seleccionarCirculoRespuesta = ({ colIndex, gradoIndex, metodo = 'click' })
   asignarRespuesta(colIndex, gradoIndex, metodo)
 }
 
-const asignarRespuesta = (colIndex, gradoIndex, metodo = 'click') => {
+const asignarRespuesta = (colIndex, gradoIndex, metodo = 'clic') => {
   const item = gradopPosiciones.value[colIndex]
   if (!item || item.acertado) return
 
@@ -710,7 +738,7 @@ const asignarRespuesta = (colIndex, gradoIndex, metodo = 'click') => {
   item.top = TOPS_GRADOS[gradoIndex]
 
   logger.registrarEvento({
-    evento: 'note_placed',
+    evento: EVENTOS_LOG.UBICA_SONIDO,
     latencia_respuesta_ms: latenciaParcial.latenciaMs,
     audio_bloqueo_ms: latenciaParcial.audioBloqueoMs,
     num_pregunta: numPreguntaActual,
@@ -736,150 +764,170 @@ const asignarRespuesta = (colIndex, gradoIndex, metodo = 'click') => {
 }
 
 const evaluarRespuestas = async () => {
+  const miEjecucionId = ++ejecucionEjercicioId
   evaluando.value = true
   const tam = listaGradosEjercicio.value.length
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
   const tiempos = evaluacion.capturarTiemposRespuesta()
 
-  // Registrar telemetría por nota únicamente para las columnas aún no acertadas en este intento
-  for (let i = 0; i < tam; i++) {
-    const item = gradopPosiciones.value[i]
-    if (!item.acertado) {
-      const resultado = evaluacion.registrarRespuestaNota({
-        modulo: 'grados',
-        gradoRealIdx: listaGradosEjercicio.value[i],
-        gradoRespondidoIdx: item.gradoAsignado,
-        tiempoRespuestaSeg: tiempos.tiempoBrutoSeg,
-        intentoEnPregunta,
-        numPregunta: numPreguntaActual
-      })
-
-      logger.registrarEvento({
-        evento: 'attempt_evaluated',
-        latencia_respuesta_ms: tiempos.tiempoBrutoMs,
-        audio_bloqueo_ms: tiempos.audioBloqueoMs,
-        num_pregunta: numPreguntaActual,
-        intento: intentoEnPregunta,
-        columna: i + 1,
-        grado_real: listaGradosEjercicio.value[i] + 1,
-        grado_resp: item.gradoAsignado + 1,
-        polaridad_real: resultado.polaridadReal,
-        polaridad_resp: resultado.polaridadRespondida,
-        tipo_error: resultado.tipoError,
-        penalizacion: resultado.penalizacion,
-        detalle: `latencia_neta_ms=${tiempos.tiempoNetoMs}`
-      })
-    }
-  }
-
-  let correctos = 0
-  for (let i = 0; i < tam; i++) {
-    if (gradopPosiciones.value[i].gradoAsignado === listaGradosEjercicio.value[i]) {
-      correctos++
-    }
-  }
-
-  if (correctos === tam) {
-    aciertos.value++
-
+  try {
+    // Registrar telemetría por nota únicamente para las columnas aún no acertadas en este intento
     for (let i = 0; i < tam; i++) {
-      const gradoCorrecto = listaGradosEjercicio.value[i]
-      gradopPosiciones.value[i].imagen = `${BASE_URL}images/grado${gradoCorrecto + 1}.png`
-      gradopPosiciones.value[i].acertado = true
-    }
+      const item = gradopPosiciones.value[i]
+      if (!item.acertado) {
+        const resultado = evaluacion.registrarRespuestaNota({
+          modulo: 'grados',
+          gradoRealIdx: listaGradosEjercicio.value[i],
+          gradoRespondidoIdx: item.gradoAsignado,
+          tiempoRespuestaSeg: tiempos.tiempoBrutoSeg,
+          intentoEnPregunta,
+          numPregunta: numPreguntaActual
+        })
 
-    let mensaje = tam === 1 ? 'Muy bien, ha sonado el grado ' : 'Muy bien, han sonado los grados '
-    let sep = ''
-    for (let i = 0; i < tam; i++) {
-      mensaje += sep + NOMBRES_ROMANOS[listaGradosEjercicio.value[i]]
-      sep = i === tam - 2 ? ' y ' : ', '
-    }
-    mensaje += '.'
-    cambiarInstruccion(mensaje)
-
-    const inicioFeedback = ahoraPerf()
-    for (let i = 0; i < tam; i++) {
-      if (fase.value !== 'juego') return
-      const grado = listaGradosEjercicio.value[i]
-      const semitono = calcularSemitono(grado, tonicaSemitonoActual.value, modoActual)
-
-      dialAzulActivo.value = {
-        columna: i + 1,
-        top: TOPS_GRADOS[grado] + 1
+        logger.registrarEvento({
+          evento: EVENTOS_LOG.RESPONDE_PREGUNTA,
+          latencia_respuesta_ms: tiempos.tiempoBrutoMs,
+          audio_bloqueo_ms: tiempos.audioBloqueoMs,
+          num_pregunta: numPreguntaActual,
+          intento: intentoEnPregunta,
+          columna: i + 1,
+          grado_real: listaGradosEjercicio.value[i] + 1,
+          grado_resp: item.gradoAsignado + 1,
+          polaridad_real: resultado.polaridadReal,
+          polaridad_resp: resultado.polaridadRespondida,
+          tipo_error: resultado.tipoError,
+          penalizacion: resultado.penalizacion,
+          detalle: `latencia_neta_ms=${tiempos.tiempoNetoMs}`
+        })
       }
-      gradosActivosSonando.value = [grado]
-      tocarNota(semitono, true)
-
-      await new Promise(resolve => setTimeout(resolve, 950))
-      silenciarNota(semitono)
     }
 
-    if (fase.value !== 'juego') return
-    dialAzulActivo.value = null
-    gradosActivosSonando.value = []
-    resetTeclado()
-
-    logger.registrarEvento({
-      evento: 'feedback_completed',
-      duracion_audio_ms: Math.round(ahoraPerf() - inicioFeedback),
-      num_pregunta: numPreguntaActual,
-      intento: intentoEnPregunta,
-      detalle: 'resultado=acierto'
-    })
-
-    if (metaSeleccionada.value && aciertos.value >= metaSeleccionada.value) {
-      metaAlcanzada.value = true
-      detenerReloj()
-      registrarYSalvarSesion(true, 'completado')
-
-      await new Promise(resolve => setTimeout(resolve, 600))
-      if (fase.value !== 'juego') return
-      cambiarInstruccion('¡Muy bien! Has alcanzado la meta propuesta.')
-
-      await reproducirTaDaa(tonicaSemitonoActual.value, modoActual)
-      if (fase.value !== 'juego') return
-      await new Promise(resolve => setTimeout(resolve, 1500))
-      if (fase.value !== 'juego') return
-      finalizarSesionAlcanzada()
-    } else {
-      await new Promise(resolve => setTimeout(resolve, 600))
-      if (fase.value !== 'juego') return
-      const avisoNuevo = tam === 1 ? 'Haz clic en Nuevo sonido' : 'Selecciona una Nueva serie'
-      cambiarInstruccion(avisoNuevo)
-      ejercicioActivo.value = false
-    }
-  } else {
-    fallos.value++
-
+    let correctos = 0
     for (let i = 0; i < tam; i++) {
-      const gAsignado = gradopPosiciones.value[i].gradoAsignado
-      const gCorrecto = listaGradosEjercicio.value[i]
+      if (gradopPosiciones.value[i].gradoAsignado === listaGradosEjercicio.value[i]) {
+        correctos++
+      }
+    }
 
-      if (gAsignado !== gCorrecto) {
-        circulosIncorrectos.value.add(`c-${i + 1}-g-${gAsignado + 1}`)
-        gradopPosiciones.value[i].left = COLUMNA_LEFT_INICIAL + i * COLUMNA_PASO_X
-        gradopPosiciones.value[i].top = GRADOP_TOP_INICIAL
-        gradopPosiciones.value[i].gradoAsignado = null
-      } else {
-        gradopPosiciones.value[i].imagen = `${BASE_URL}images/grado${gCorrecto + 1}.png`
+    if (correctos === tam) {
+      aciertos.value++
+      reproduciendo.value = true
+
+      for (let i = 0; i < tam; i++) {
+        const gradoCorrecto = listaGradosEjercicio.value[i]
+        gradopPosiciones.value[i].imagen = `${BASE_URL}images/grado${gradoCorrecto + 1}.png`
         gradopPosiciones.value[i].acertado = true
       }
+
+      let mensaje = tam === 1 ? 'Muy bien, ha sonado el grado ' : 'Muy bien, han sonado los grados '
+      let sep = ''
+      for (let i = 0; i < tam; i++) {
+        mensaje += sep + NOMBRES_ROMANOS[listaGradosEjercicio.value[i]]
+        sep = i === tam - 2 ? ' y ' : ', '
+      }
+      mensaje += '.'
+      cambiarInstruccion(mensaje)
+
+      const inicioFeedback = ahoraPerf()
+      for (let i = 0; i < tam; i++) {
+        if (fase.value !== 'juego' || miEjecucionId !== ejecucionEjercicioId) return
+        const grado = listaGradosEjercicio.value[i]
+        const semitono = calcularSemitono(grado, tonicaSemitonoActual.value, modoActual)
+
+        dialAzulActivo.value = {
+          columna: i + 1,
+          top: TOPS_GRADOS[grado] + 1
+        }
+        gradosActivosSonando.value = [grado]
+        tocarNota(semitono, true)
+
+        await new Promise(resolve => setTimeout(resolve, 950))
+        silenciarNota(semitono)
+      }
+
+      if (fase.value !== 'juego' || miEjecucionId !== ejecucionEjercicioId) return
+      dialAzulActivo.value = null
+      gradosActivosSonando.value = []
+      resetTeclado()
+      reproduciendo.value = false
+
+      logger.registrarEvento({
+        evento: EVENTOS_LOG.FEEDBACK_RESPUESTA,
+        duracion_audio_ms: Math.round(ahoraPerf() - inicioFeedback),
+        num_pregunta: numPreguntaActual,
+        intento: intentoEnPregunta,
+        detalle: 'resultado=acierto'
+      })
+
+      if (metaSeleccionada.value && aciertos.value >= metaSeleccionada.value) {
+        metaAlcanzada.value = true
+        detenerReloj()
+        registrarYSalvarSesion(true, 'completado')
+
+        await new Promise(resolve => setTimeout(resolve, 600))
+        if (fase.value !== 'juego' || miEjecucionId !== ejecucionEjercicioId) return
+        cambiarInstruccion('¡Muy bien! Has alcanzado la meta propuesta.')
+
+        reproduciendo.value = true
+        await reproducirTaDaa(tonicaSemitonoActual.value, modoActual)
+        if (fase.value !== 'juego' || miEjecucionId !== ejecucionEjercicioId) return
+        reproduciendo.value = false
+
+        await new Promise(resolve => setTimeout(resolve, 1500))
+        if (fase.value !== 'juego' || miEjecucionId !== ejecucionEjercicioId) return
+        finalizarSesionAlcanzada()
+      } else {
+        await new Promise(resolve => setTimeout(resolve, 600))
+        if (fase.value !== 'juego' || miEjecucionId !== ejecucionEjercicioId) return
+        const avisoNuevo = tam === 1 ? 'Haz clic en Nuevo sonido' : 'Selecciona una Nueva serie'
+        cambiarInstruccion(avisoNuevo)
+        ejercicioActivo.value = false
+      }
+    } else {
+      fallos.value++
+
+      for (let i = 0; i < tam; i++) {
+        const gAsignado = gradopPosiciones.value[i].gradoAsignado
+        const gCorrecto = listaGradosEjercicio.value[i]
+
+        if (gAsignado !== gCorrecto) {
+          circulosIncorrectos.value.add(`c-${i + 1}-g-${gAsignado + 1}`)
+          gradopPosiciones.value[i].left = COLUMNA_LEFT_INICIAL + i * COLUMNA_PASO_X
+          gradopPosiciones.value[i].top = GRADOP_TOP_INICIAL
+          gradopPosiciones.value[i].gradoAsignado = null
+        } else {
+          gradopPosiciones.value[i].imagen = `${BASE_URL}images/grado${gCorrecto + 1}.png`
+          gradopPosiciones.value[i].acertado = true
+        }
+      }
+
+      const mensajeError = tam > 1
+        ? 'Reubica los grados devueltos.'
+        : 'Intenta con otro grado.'
+      cambiarInstruccion(mensajeError)
+      intentoEnPregunta++
+      evaluacion.marcarInicioRespuesta()
     }
-
-    const mensajeError = tam > 1
-      ? 'Reubica los grados devueltos.'
-      : 'Intenta con otro grado.'
-    cambiarInstruccion(mensajeError)
-    intentoEnPregunta++
-    evaluacion.marcarInicioRespuesta()
+  } finally {
+    if (miEjecucionId === ejecucionEjercicioId) {
+      reproduciendo.value = false
+      evaluando.value = false
+    }
   }
-
-  evaluando.value = false
 }
 
 // Flujo de portada, registro y menú principal
+onMounted(() => {
+  logger.registrarIngresoApp()
+})
+
 const iniciarRegistro = () => {
   precargarSonidos()
+  logger.registrarEvento({
+    evento: EVENTOS_LOG.PULSA_REGISTRARSE,
+    modulo: 'navegacion',
+    fase_actividad: 'navegacion'
+  })
   fase.value = 'registro'
 }
 
@@ -907,6 +955,7 @@ const iniciarEjercicioIntroductorio = () => {
 }
 
 const volverAPreparatorio = () => {
+  ejecucionEjercicioId++
   logger.finalizarHoverGrado('cambio_modulo')
   if (juegoIniciado.value && !metaAlcanzada.value && (aciertos.value > 0 || fallos.value > 0)) {
     registrarYSalvarSesion(false, 'cambio_modulo')
@@ -921,8 +970,10 @@ const volverAPreparatorio = () => {
 }
 
 const iniciarEjerciciosGrados = async (esCambioDesdeIntro = false) => {
+  ejecucionEjercicioId++
   precargarSonidos()
   metaAlcanzada.value = false
+  evaluando.value = false
   limpiarMarcasInicio()
   reiniciarReloj()
   evaluacion.reiniciarEvaluacion()
@@ -1078,7 +1129,7 @@ const manejarLimpiarHistorial = () => {
         :mostrar-reiniciar="juegoIniciado"
         :botones-activos="botonesTrabajoActivos"
         :puede-repetir="listaGradosEjercicio.length > 0"
-        :reproduciendo="reproduciendo"
+        :reproduciendo="reproduciendo || evaluando"
         :tamano-serie="serieSeleccionada"
         @nuevo="manejarNuevoSonido"
         @repetir="manejarRepetirSonido"
@@ -1108,6 +1159,7 @@ const manejarLimpiarHistorial = () => {
         :dial-azul-activo="dialAzulActivo"
         :columna-activa-dial="columnaActivaDial"
         :interactivo="tableroInteractivo"
+        :reproduciendo="reproduciendo"
         @hover-circulo="hoverCirculoRespuesta"
         @salir-circulo="salirCirculoRespuesta"
         @seleccionar-circulo="seleccionarCirculoRespuesta"

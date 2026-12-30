@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import {
   TOTAL_COLUMNAS,
   COLUMNA_LEFT_INICIAL,
@@ -31,6 +31,10 @@ const props = defineProps({
   interactivo: {
     type: Boolean,
     default: false
+  },
+  reproduciendo: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -38,8 +42,34 @@ const emit = defineEmits(['hover-circulo', 'salir-circulo', 'seleccionar-circulo
 
 const BASE_URL = import.meta.env.BASE_URL
 
-// Estado efímero de drag-and-drop (local al tablero)
+// Estado efímero de drag-and-drop y seguimiento de cursor (local al tablero)
 const columnaArrastrando = ref(null)
+const circuloBajoCursor = ref(null)
+
+const alEntrarCirculo = (colIndex, gradoIndex) => {
+  circuloBajoCursor.value = { colIndex, gradoIndex }
+  emit('hover-circulo', { colIndex, gradoIndex })
+}
+
+const alSalirCirculo = (colIndex, gradoIndex) => {
+  if (
+    circuloBajoCursor.value &&
+    circuloBajoCursor.value.colIndex === colIndex &&
+    circuloBajoCursor.value.gradoIndex === gradoIndex
+  ) {
+    circuloBajoCursor.value = null
+  }
+  emit('salir-circulo', { colIndex, gradoIndex })
+}
+
+watch(
+  [() => props.interactivo, () => props.reproduciendo],
+  ([interactivoActual, reproduciendoActual], [, reproduciendoAnterior]) => {
+    if (interactivoActual && reproduciendoAnterior && !reproduciendoActual && circuloBajoCursor.value) {
+      emit('hover-circulo', { ...circuloBajoCursor.value })
+    }
+  }
+)
 
 const estiloSombraGradop = computed(() => {
   if (props.columnaActivaDial === null) {
@@ -83,7 +113,7 @@ const soltarEnGrado = (colIndex, gradoIndex) => {
   if (!props.interactivo) return
   if (columnaArrastrando.value !== colIndex) return
   columnaArrastrando.value = null
-  emit('seleccionar-circulo', { colIndex, gradoIndex, metodo: 'drag' })
+  emit('seleccionar-circulo', { colIndex, gradoIndex, metodo: 'arrastre' })
 }
 
 const limpiarArrastre = () => {
@@ -93,7 +123,7 @@ const limpiarArrastre = () => {
 const clickCirculoGrado = (colIndex, gradoIndex) => {
   if (!props.interactivo) return
   if (props.gradopPosiciones[colIndex]?.acertado) return
-  emit('seleccionar-circulo', { colIndex, gradoIndex, metodo: 'click' })
+  emit('seleccionar-circulo', { colIndex, gradoIndex, metodo: 'clic' })
 }
 
 const esColumnaVisible = (col) => {
@@ -129,8 +159,8 @@ const esColumnaVisible = (col) => {
         }
       ]"
       :id="'grado' + g + '-' + col"
-      @mouseenter="emit('hover-circulo', { colIndex: col - 1, gradoIndex: g - 1 })"
-      @mouseleave="emit('salir-circulo', { colIndex: col - 1, gradoIndex: g - 1 })"
+      @mouseenter="alEntrarCirculo(col - 1, g - 1)"
+      @mouseleave="alSalirCirculo(col - 1, g - 1)"
       @dragover="permitirSoltar($event, col - 1)"
       @drop="soltarEnGrado(col - 1, g - 1)"
       @click="clickCirculoGrado(col - 1, g - 1)"

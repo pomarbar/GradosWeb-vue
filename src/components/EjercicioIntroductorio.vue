@@ -10,7 +10,8 @@ import {
   TONALIDADES,
   NOMBRES_ROMANOS_OCTAVA,
   GRADOS_ACORDE_TONICA,
-  RESOLUCIONES_GRADOS_INTRO
+  RESOLUCIONES_GRADOS_INTRO,
+  EVENTOS_LOG
 } from '../constants/configJuego'
 
 import BarraEncabezado from './BarraEncabezado.vue'
@@ -267,7 +268,7 @@ const guardarSiIncompleto = (estadoFin = 'reiniciado', usarBeacon = false) => {
       registrarYSalvarSesion(false, estadoFin, usarBeacon)
     } else {
       logger.registrarEvento({
-        evento: estadoFin === 'reiniciado' ? 'exercise_reset' : 'exercise_abandoned',
+        evento: estadoFin === 'reiniciado' ? EVENTOS_LOG.REINICIA_JUEGO : EVENTOS_LOG.ABANDONA_EJERCICIO,
         detalle: `estado=${estadoFin};sin_respuestas=1`
       })
     }
@@ -307,7 +308,7 @@ const seleccionarMeta = (num) => {
 
   logger.actualizarConfig({ meta: num })
   logger.registrarEvento({
-    evento: 'config_meta',
+    evento: EVENTOS_LOG.AJUSTA_META,
     detalle: `meta=${num}`
   })
 
@@ -328,7 +329,7 @@ const seleccionarModo = (modo) => {
 
   logger.actualizarConfig({ modo: modo.nombre })
   logger.registrarEvento({
-    evento: 'config_modo',
+    evento: EVENTOS_LOG.AJUSTA_MODO,
     detalle: `modo_id=${modo.id};modo=${modo.nombre}`
   })
 
@@ -362,7 +363,7 @@ const seleccionarTonalidad = async (tonalidad) => {
     tonalidad: nombreTonalidad
   })
   logger.registrarEvento({
-    evento: 'config_tonalidad',
+    evento: EVENTOS_LOG.AJUSTA_TONALIDAD,
     detalle: `tonalidad_id=${tonalidad.id};semitono=${tonalidad.semitono}`
   })
 
@@ -370,7 +371,7 @@ const seleccionarTonalidad = async (tonalidad) => {
   await oirEscalaTonalidad(tonalidad.semitono, modoActual)
   if (cancelado) return
   logger.registrarEvento({
-    evento: 'scale_preview_end',
+    evento: EVENTOS_LOG.ESCUCHA_ESCALA_ACORDE,
     duracion_audio_ms: Math.round(ahoraPerf() - inicioEscala),
     detalle: `tonalidad=${nombreTonalidad}`
   })
@@ -474,7 +475,7 @@ const tocarPregunta = async (nuevaPregunta = false) => {
     cambiarInstruccion('¿Suena Tónica o Fuera de Tónica?')
     evaluacion.marcarInicioRespuesta()
     logger.registrarEvento({
-      evento: 'question_presented',
+      evento: EVENTOS_LOG.ESCUCHA_NUEVO_SONIDO,
       duracion_audio_ms: duracionAudioMs,
       num_pregunta: numPreguntaActual,
       intento: 1,
@@ -491,7 +492,7 @@ const tocarPregunta = async (nuevaPregunta = false) => {
       ? evaluacion.obtenerLatenciaActualMs().audioBloqueoMs
       : ''
     logger.registrarEvento({
-      evento: 'question_repeated',
+      evento: EVENTOS_LOG.REPITE_SONIDO,
       duracion_audio_ms: duracionAudioMs,
       latencia_respuesta_ms: latenciaAntesRepeticion ? latenciaAntesRepeticion.latenciaMs : '',
       audio_bloqueo_ms: bloqueoTotal,
@@ -543,7 +544,7 @@ const responder = async (tipoRespuesta) => {
   })
 
   logger.registrarEvento({
-    evento: 'attempt_evaluated',
+    evento: EVENTOS_LOG.RESPONDE_PREGUNTA,
     latencia_respuesta_ms: tiempos.tiempoBrutoMs,
     audio_bloqueo_ms: tiempos.audioBloqueoMs,
     num_pregunta: numPreguntaActual,
@@ -621,7 +622,7 @@ const responder = async (tipoRespuesta) => {
   reproduciendo.value = false
 
   logger.registrarEvento({
-    evento: 'feedback_completed',
+    evento: EVENTOS_LOG.FEEDBACK_RESPUESTA,
     duracion_audio_ms: Math.round(ahoraPerf() - inicioFeedback),
     num_pregunta: numPreguntaActual,
     intento: 1,
@@ -757,7 +758,7 @@ const hoverGrado = (indiceGrado) => {
 }
 
 const salirGrado = (indiceGrado) => {
-  logger.finalizarHoverGrado('mouseleave')
+  logger.finalizarHoverGrado('salir_cursor')
   if (tecladoBloqueado.value) return
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
   const semitono = calcularSemitono(indiceGrado, tonicaSemitonoActual.value, modoActual)
@@ -785,7 +786,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   cancelado = true
-  logger.finalizarHoverGrado('unmount')
+  logger.finalizarHoverGrado('desmontar')
   logger.registrarAbandonoActivo(null)
   detenerReloj()
   detenerTodoAudio()

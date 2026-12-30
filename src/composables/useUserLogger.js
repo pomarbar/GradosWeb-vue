@@ -6,6 +6,7 @@ import {
   CLAVE_STORAGE_LOG_COLA,
   ENCABEZADOS_CSV_EVENTOS,
   ENCABEZADOS_CSV_SESIONES,
+  EVENTOS_LOG,
   GRADOS_ACORDE_TONICA,
   NOMBRES_ROMANOS_OCTAVA
 } from '../constants/configJuego'
@@ -307,7 +308,7 @@ const manejarCierreOcultamiento = (esPageHide) => {
   if (!sessionId) return
 
   // Si había un hover activo sobre un grado, cerrarlo antes de volcar
-  finalizarHoverGradoInternal('page_leave')
+  finalizarHoverGradoInternal('salida_pagina')
 
   if (esPageHide) {
     if (!cierreRegistrado) {
@@ -320,15 +321,15 @@ const manejarCierreOcultamiento = (esPageHide) => {
         }
       }
       registrarEvento({
-        evento: 'session_end',
-        detalle: 'motivo=pagehide'
+        evento: EVENTOS_LOG.FINALIZA_SESION,
+        detalle: 'motivo=cierre_pagina'
       })
     }
     enviarLotePendiente(true)
   } else {
     registrarEvento({
-      evento: 'page_hidden',
-      detalle: 'visibility=hidden'
+      evento: EVENTOS_LOG.OCULTA_PESTANA,
+      detalle: 'visibilidad=oculta'
     })
     enviarLotePendiente(true)
   }
@@ -344,8 +345,8 @@ const asegurarListenersCicloVida = () => {
     } else if (document.visibilityState === 'visible' && sessionId) {
       cierreRegistrado = false
       registrarEvento({
-        evento: 'page_visible',
-        detalle: 'visibility=visible'
+        evento: EVENTOS_LOG.VUELVE_PESTANA,
+        detalle: 'visibilidad=visible'
       })
     }
   })
@@ -377,7 +378,7 @@ const registrarEvento = (datos) => {
   return fila
 }
 
-const finalizarHoverGradoInternal = (motivo = 'mouseleave') => {
+const finalizarHoverGradoInternal = (motivo = 'salir_cursor') => {
   if (!hoverGradoActivo) return null
   const activo = hoverGradoActivo
   hoverGradoActivo = null
@@ -398,12 +399,12 @@ const finalizarHoverGradoInternal = (motivo = 'mouseleave') => {
     `romano=${nombreRomano}`,
     `semitono=${activo.semitono}`
   ]
-  if (motivo !== 'mouseleave') {
+  if (motivo !== 'salir_cursor' && motivo !== 'mouseleave') {
     partesDetalle.push(`cierre=${motivo}`)
   }
 
   return registrarEvento({
-    evento: 'keyboard_hover_degree',
+    evento: EVENTOS_LOG.HOVER_GRADO,
     modulo: activo.modulo,
     fase_actividad: activo.fase_actividad,
     duracion_audio_ms: duracionMs,
@@ -420,11 +421,18 @@ cargarEstadoLocal()
 export function useUserLogger() {
   asegurarListenersCicloVida()
 
-  const iniciarSesion = (nombre) => {
-    finalizarHoverGradoInternal('nueva_sesion')
+  const obtenerMetadatosEntorno = () => {
+    const viewport = typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : ''
+    const tz = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : ''
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent.replace(/[\r\n,]+/g, ' ').slice(0, 120) : ''
+    return `pantalla=${viewport};zona_horaria=${tz};navegador=${ua}`
+  }
+
+  const registrarIngresoApp = () => {
+    if (sessionId) return
     sessionId = generarUUID()
     exerciseId = ''
-    usuarioActual = String(nombre || '').trim()
+    usuarioActual = ''
     moduloActual = 'navegacion'
     faseActividad = 'navegacion'
     secuencia = 0
@@ -435,6 +443,56 @@ export function useUserLogger() {
     inicioFasePerf = ahora
     ultimoEventoPerf = null
 
+    registrarEvento({
+      evento: EVENTOS_LOG.INGRESA_APP,
+      modulo: 'navegacion',
+      fase_actividad: 'navegacion',
+      detalle: obtenerMetadatosEntorno()
+    })
+  }
+
+  const iniciarSesion = (nombre) => {
+    finalizarHoverGradoInternal('nueva_sesion')
+    const nombreLimpio = String(nombre || '').trim()
+    const reutilizarSesionPrevia = Boolean(sessionId && !usuarioActual)
+
+    if (!reutilizarSesionPrevia) {
+      sessionId = generarUUID()
+      secuencia = 0
+      const ahora = ahoraMs()
+      inicioSesionPerf = ahora
+      inicioFasePerf = ahora
+      ultimoEventoPerf = null
+    } else {
+      // Asociar el nombre del usuario a los eventos previos (ingreso y registro) de esta misma sesión
+      let actualizoLocales = false
+      for (const ev of eventosLocales.value) {
+        if (ev.session_id === sessionId && !ev.usuario) {
+          ev.usuario = nombreLimpio
+          actualizoLocales = true
+        }
+      }
+      if (actualizoLocales) {
+        persistirEventosLocales()
+      }
+      let actualizoCola = false
+      for (const ev of colaPendiente.eventos) {
+        if (ev.session_id === sessionId && !ev.usuario) {
+          ev.usuario = nombreLimpio
+          actualizoCola = true
+        }
+      }
+      if (actualizoCola) {
+        persistirColaPendiente()
+      }
+    }
+
+    exerciseId = ''
+    usuarioActual = nombreLimpio
+    moduloActual = 'navegacion'
+    faseActividad = 'navegacion'
+    cierreRegistrado = false
+
     inicioResolucionPerf = null
     timestampInicioEjercicioIso = ''
     tiempoConfigMsActual = 0
@@ -444,15 +502,11 @@ export function useUserLogger() {
     kTonicaConfig = 0
     configActiva = { ts: '', meta: '', modo: '', tonalidad: '' }
 
-    const viewport = typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : ''
-    const tz = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : ''
-    const ua = typeof navigator !== 'undefined' ? navigator.userAgent.replace(/[\r\n,]+/g, ' ').slice(0, 120) : ''
-
     registrarEvento({
-      evento: 'session_start',
+      evento: EVENTOS_LOG.PULSA_ENTRAR,
       modulo: 'navegacion',
       fase_actividad: 'navegacion',
-      detalle: `viewport=${viewport};tz=${tz};ua=${ua}`
+      detalle: reutilizarSesionPrevia ? `usuario=${nombreLimpio}` : obtenerMetadatosEntorno()
     })
   }
 
@@ -481,7 +535,7 @@ export function useUserLogger() {
 
     if (motivo === 'enter' || motivo === 'switch') {
       registrarEvento({
-        evento: motivo === 'switch' ? 'module_switch' : 'module_enter',
+        evento: motivo === 'switch' ? EVENTOS_LOG.CAMBIA_MODULO : EVENTOS_LOG.SELECCIONA_MODULO,
         modulo,
         fase_actividad: fase,
         detalle: `nuevo_ciclo=${fase}`
@@ -513,7 +567,7 @@ export function useUserLogger() {
     }
   }
 
-  const finalizarHoverGrado = (motivo = 'mouseleave') => {
+  const finalizarHoverGrado = (motivo = 'salir_cursor') => {
     return finalizarHoverGradoInternal(motivo)
   }
 
@@ -528,7 +582,7 @@ export function useUserLogger() {
       timestampInicioEjercicioIso = new Date().toISOString()
 
       registrarEvento({
-        evento: 'exercise_start',
+        evento: EVENTOS_LOG.INICIA_EJERCICIO,
         fase_actividad: 'resolucion',
         t_fase_ms: 0,
         detalle: detalle ? `${detalle};tiempo_config_ms=${tiempoConfigMsActual}` : `tiempo_config_ms=${tiempoConfigMsActual}`
@@ -541,7 +595,7 @@ export function useUserLogger() {
       kTonicaConfig++
     }
     return registrarEvento({
-      evento: 'tonic_consulted',
+      evento: EVENTOS_LOG.ESCUCHA_TONICA,
       duracion_audio_ms: Math.round(duracionAudioMs || 0),
       num_pregunta: numPregunta,
       intento,
@@ -625,10 +679,10 @@ export function useUserLogger() {
     }
 
     const eventoCierre = estadoFin === 'completado'
-      ? 'exercise_completed'
+      ? EVENTOS_LOG.COMPLETA_META
       : estadoFin === 'reiniciado'
-        ? 'exercise_reset'
-        : 'exercise_abandoned'
+        ? EVENTOS_LOG.REINICIA_JUEGO
+        : EVENTOS_LOG.ABANDONA_EJERCICIO
 
     registrarEvento({
       evento: eventoCierre,
@@ -672,6 +726,7 @@ export function useUserLogger() {
     eventosLocales,
     estadoEnvio,
     pendientesEnvio,
+    registrarIngresoApp,
     iniciarSesion,
     iniciarCicloEjercicio,
     actualizarConfig,
