@@ -72,6 +72,13 @@ const selloFechaArchivo = () => {
   return `${yyyy}-${mm}-${dd}`
 }
 
+const formatearHoraLocal = (d = new Date()) => {
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  const ss = String(d.getSeconds()).padStart(2, '0')
+  return `${hh}:${mm}:${ss}`
+}
+
 // ============================================================
 // Estado singleton compartido entre App.vue y módulos
 // ============================================================
@@ -81,6 +88,7 @@ const pendientesEnvio = ref(0)
 
 let sessionId = ''
 let exerciseId = ''
+let numEjercicio = 0
 let usuarioActual = ''
 let moduloActual = 'navegacion'
 let faseActividad = 'navegacion'
@@ -185,38 +193,42 @@ const construirFilaEvento = (datos = {}) => {
   const dtEventoMs = ultimoEventoPerf === null ? 0 : Math.max(0, Math.round(ahora - ultimoEventoPerf))
   ultimoEventoPerf = ahora
   secuencia++
+  const ahoraFecha = new Date()
 
   const fila = {
-    schema_version: LOG_SCHEMA_VERSION,
-    app_version: APP_VERSION,
-    session_id: sessionId || '',
-    exercise_id: datos.exercise_id !== undefined ? datos.exercise_id : (exerciseId || ''),
     seq: secuencia,
-    timestamp_iso: datos.timestamp_iso || new Date().toISOString(),
+    hora_local: datos.hora_local !== undefined ? datos.hora_local : formatearHoraLocal(ahoraFecha),
     usuario: usuarioActual,
     modulo: datos.modulo !== undefined ? datos.modulo : moduloActual,
+    num_ejercicio: datos.num_ejercicio !== undefined ? datos.num_ejercicio : (exerciseId ? numEjercicio : ''),
     fase_actividad: datos.fase_actividad !== undefined ? datos.fase_actividad : faseActividad,
     evento: datos.evento || '',
-    t_sesion_ms: datos.t_sesion_ms !== undefined ? datos.t_sesion_ms : tSesionMs,
-    t_fase_ms: datos.t_fase_ms !== undefined ? datos.t_fase_ms : tFaseMs,
-    dt_evento_ms: datos.dt_evento_ms !== undefined ? datos.dt_evento_ms : dtEventoMs,
-    latencia_respuesta_ms: datos.latencia_respuesta_ms ?? '',
-    duracion_audio_ms: datos.duracion_audio_ms ?? '',
-    audio_bloqueo_ms: datos.audio_bloqueo_ms ?? '',
     ts: datos.ts !== undefined ? datos.ts : configActiva.ts,
     meta: datos.meta !== undefined ? datos.meta : configActiva.meta,
     modo: datos.modo !== undefined ? datos.modo : configActiva.modo,
     tonalidad: datos.tonalidad !== undefined ? datos.tonalidad : configActiva.tonalidad,
     num_pregunta: datos.num_pregunta ?? '',
     intento: datos.intento ?? '',
+    estado_serie: datos.estado_serie ?? '',
     columna: datos.columna ?? '',
     grado_real: datos.grado_real ?? '',
     grado_resp: datos.grado_resp ?? '',
-    polaridad_real: datos.polaridad_real ?? '',
-    polaridad_resp: datos.polaridad_resp ?? '',
     tipo_error: datos.tipo_error ?? '',
     penalizacion: datos.penalizacion ?? '',
-    detalle: datos.detalle ?? ''
+    latencia_respuesta_ms: datos.latencia_respuesta_ms ?? '',
+    duracion_audio_ms: datos.duracion_audio_ms ?? '',
+    detalle: datos.detalle ?? '',
+    polaridad_real: datos.polaridad_real ?? '',
+    polaridad_resp: datos.polaridad_resp ?? '',
+    t_sesion_ms: datos.t_sesion_ms !== undefined ? datos.t_sesion_ms : tSesionMs,
+    t_fase_ms: datos.t_fase_ms !== undefined ? datos.t_fase_ms : tFaseMs,
+    dt_evento_ms: datos.dt_evento_ms !== undefined ? datos.dt_evento_ms : dtEventoMs,
+    audio_bloqueo_ms: datos.audio_bloqueo_ms ?? '',
+    timestamp_iso: datos.timestamp_iso || ahoraFecha.toISOString(),
+    session_id: sessionId || '',
+    exercise_id: datos.exercise_id !== undefined ? datos.exercise_id : (exerciseId || ''),
+    schema_version: LOG_SCHEMA_VERSION,
+    app_version: APP_VERSION
   }
 
   return fila
@@ -432,6 +444,7 @@ export function useUserLogger() {
     if (sessionId) return
     sessionId = generarUUID()
     exerciseId = ''
+    numEjercicio = 0
     usuarioActual = ''
     moduloActual = 'navegacion'
     faseActividad = 'navegacion'
@@ -458,6 +471,7 @@ export function useUserLogger() {
 
     if (!reutilizarSesionPrevia) {
       sessionId = generarUUID()
+      numEjercicio = 0
       secuencia = 0
       const ahora = ahoraMs()
       inicioSesionPerf = ahora
@@ -513,6 +527,7 @@ export function useUserLogger() {
   const iniciarCicloEjercicio = ({ modulo, fase = 'configuracion', mantenerConfig = false, motivo = '' }) => {
     finalizarHoverGradoInternal('nuevo_ciclo')
     exerciseId = generarUUID()
+    numEjercicio++
     moduloActual = modulo
     faseActividad = fase
     inicioFasePerf = ahoraMs()
@@ -590,7 +605,7 @@ export function useUserLogger() {
     }
   }
 
-  const registrarConsultaTonicaEvento = ({ duracionAudioMs, numPregunta = '', intento = '', latenciaMs = '', audioBloqueoMs = '' }) => {
+  const registrarConsultaTonicaEvento = ({ duracionAudioMs, numPregunta = '', intento = '', latenciaMs = '', audioBloqueoMs = '', estadoSerie = '' }) => {
     if (faseActividad !== 'resolucion') {
       kTonicaConfig++
     }
@@ -599,6 +614,7 @@ export function useUserLogger() {
       duracion_audio_ms: Math.round(duracionAudioMs || 0),
       num_pregunta: numPregunta,
       intento,
+      estado_serie: estadoSerie,
       latencia_respuesta_ms: latenciaMs,
       audio_bloqueo_ms: audioBloqueoMs
     })
@@ -615,6 +631,7 @@ export function useUserLogger() {
       app_version: APP_VERSION,
       session_id: sessionId,
       exercise_id: exerciseId,
+      num_ejercicio: exerciseId ? numEjercicio : '',
       timestamp_inicio_iso: timestampInicioEjercicioIso || new Date().toISOString(),
       timestamp_fin_iso: new Date().toISOString(),
       tiempo_config_ms: tiempoConfigMsActual,
@@ -640,6 +657,7 @@ export function useUserLogger() {
       id: registroSesion.id,
       usuario: registroSesion.usuario ?? usuarioActual,
       modulo: registroSesion.modulo ?? moduloActual,
+      num_ejercicio: registroSesion.num_ejercicio ?? metricas.num_ejercicio,
       fecha: registroSesion.fecha ?? '',
       hora: registroSesion.hora ?? '',
       timestamp_inicio_iso: registroSesion.timestamp_inicio_iso ?? metricas.timestamp_inicio_iso,

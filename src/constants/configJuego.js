@@ -88,7 +88,7 @@ export const CLAVE_STORAGE_REGISTROS = 'gradosweb_registros'
 
 // Configuración del sistema de logging para investigación (2 CSVs: eventos + sesiones)
 export const APP_VERSION = '2.0.0'
-export const LOG_SCHEMA_VERSION = '1.0'
+export const LOG_SCHEMA_VERSION = '1.1'
 export const CLAVE_STORAGE_LOG_EVENTOS = 'gradosweb_log_eventos'
 export const CLAVE_STORAGE_LOG_COLA = 'gradosweb_log_cola_pendiente'
 
@@ -123,37 +123,41 @@ export const EVENTOS_LOG = {
 }
 
 // Columnas canónicas de eventos.csv (1 fila por evento cronológico)
+// Ordenadas de mayor legibilidad humana (izquierda) a metadatos técnicos (derecha)
 export const ENCABEZADOS_CSV_EVENTOS = [
-  'schema_version',
-  'app_version',
-  'session_id',
-  'exercise_id',
   'seq',
-  'timestamp_iso',
+  'hora_local',
   'usuario',
   'modulo',
+  'num_ejercicio',
   'fase_actividad',
   'evento',
-  't_sesion_ms',
-  't_fase_ms',
-  'dt_evento_ms',
-  'latencia_respuesta_ms',
-  'duracion_audio_ms',
-  'audio_bloqueo_ms',
   'ts',
   'meta',
   'modo',
   'tonalidad',
   'num_pregunta',
   'intento',
+  'estado_serie',
   'columna',
   'grado_real',
   'grado_resp',
-  'polaridad_real',
-  'polaridad_resp',
   'tipo_error',
   'penalizacion',
-  'detalle'
+  'latencia_respuesta_ms',
+  'duracion_audio_ms',
+  'detalle',
+  'polaridad_real',
+  'polaridad_resp',
+  't_sesion_ms',
+  't_fase_ms',
+  'dt_evento_ms',
+  'audio_bloqueo_ms',
+  'timestamp_iso',
+  'session_id',
+  'exercise_id',
+  'schema_version',
+  'app_version'
 ]
 
 // Columnas canónicas de sesiones.csv (1 fila resumen por ejercicio)
@@ -165,6 +169,7 @@ export const ENCABEZADOS_CSV_SESIONES = [
   'id',
   'usuario',
   'modulo',
+  'num_ejercicio',
   'fecha',
   'hora',
   'timestamp_inicio_iso',

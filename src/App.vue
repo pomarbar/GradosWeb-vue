@@ -232,6 +232,7 @@ const construirRegistroSesion = (completado, estadoFin = completado ? 'completad
     estado_fin: estadoFin,
     usuario: nombreUsuario.value.trim(),
     modulo: 'Módulo de Grados',
+    num_ejercicio: metricasLog.num_ejercicio,
     fecha: fechaInicioEjercicio.value,
     hora: horaInicioEjercicio.value,
     completado,
@@ -424,10 +425,28 @@ const manejarOirTonalidad = async () => {
         numPregunta: juegoIniciado.value ? numPreguntaActual : '',
         intento: juegoIniciado.value ? intentoEnPregunta : '',
         latenciaMs: latenciaAntes ? latenciaAntes.latenciaMs : '',
-        audioBloqueoMs: bloqueoTotal
+        audioBloqueoMs: bloqueoTotal,
+        estadoSerie: ejercicioActivo.value ? obtenerEstadoSerieActual() : ''
       })
     }
   }
+}
+
+// Estado actual de las casillas de la serie en formato [0,0,5] (0 = sin ubicar, 1..8 = grado asignado)
+const obtenerEstadoSerieActual = () => {
+  const tam = listaGradosEjercicio.value.length
+  if (!tam) return ''
+  const valores = []
+  for (let i = 0; i < tam; i++) {
+    const g = gradopPosiciones.value[i]?.gradoAsignado
+    valores.push(g !== null && g !== undefined ? g + 1 : 0)
+  }
+  return `[${valores.join(',')}]`
+}
+
+const obtenerSerieObjetivoFormato = () => {
+  if (!listaGradosEjercicio.value.length) return ''
+  return `[${listaGradosEjercicio.value.map(g => g + 1).join(',')}]`
 }
 
 // Generación y reproducción del ejercicio
@@ -511,6 +530,8 @@ const tocarEjercicio = async (nuevaSecuencia = false) => {
     cambiarInstruccion(mensaje)
 
     const secuenciaRomana = listaGradosEjercicio.value.map(g => NOMBRES_ROMANOS_OCTAVA[g]).join('-')
+    const serieObjetivo = obtenerSerieObjetivoFormato()
+    const estadoSerieActual = obtenerEstadoSerieActual()
     const esUnSoloSonido = listaGradosEjercicio.value.length === 1
     if (nuevaSecuencia) {
       evaluacion.marcarInicioRespuesta()
@@ -519,9 +540,10 @@ const tocarEjercicio = async (nuevaSecuencia = false) => {
         duracion_audio_ms: duracionAudioMs,
         num_pregunta: numPreguntaActual,
         intento: intentoEnPregunta,
+        estado_serie: estadoSerieActual,
         grado_real: esUnSoloSonido ? listaGradosEjercicio.value[0] + 1 : '',
         polaridad_real: esUnSoloSonido ? polaridadCategorica(listaGradosEjercicio.value[0] + 1) : '',
-        detalle: `grados=${secuenciaRomana}`
+        detalle: `grados=${secuenciaRomana};objetivo=${serieObjetivo}`
       })
     } else {
       evaluacion.registrarAudioBloqueoIntento(duracionAudioMs)
@@ -533,7 +555,8 @@ const tocarEjercicio = async (nuevaSecuencia = false) => {
         audio_bloqueo_ms: bloqueoTotal,
         num_pregunta: numPreguntaActual,
         intento: intentoEnPregunta,
-        detalle: `grados=${secuenciaRomana}`
+        estado_serie: estadoSerieActual,
+        detalle: `grados=${secuenciaRomana};objetivo=${serieObjetivo}`
       })
     }
   } finally {
@@ -743,6 +766,7 @@ const asignarRespuesta = (colIndex, gradoIndex, metodo = 'clic') => {
     audio_bloqueo_ms: latenciaParcial.audioBloqueoMs,
     num_pregunta: numPreguntaActual,
     intento: intentoEnPregunta,
+    estado_serie: obtenerEstadoSerieActual(),
     columna: colIndex + 1,
     grado_resp: gradoIndex + 1,
     polaridad_resp: polaridadCategorica(gradoIndex + 1),
@@ -769,6 +793,7 @@ const evaluarRespuestas = async () => {
   const tam = listaGradosEjercicio.value.length
   const modoActual = modoSeleccionado.value !== null ? modoSeleccionado.value : 0
   const tiempos = evaluacion.capturarTiemposRespuesta()
+  const estadoIntento = obtenerEstadoSerieActual()
 
   try {
     // Registrar telemetría por nota únicamente para las columnas aún no acertadas en este intento
@@ -790,6 +815,7 @@ const evaluarRespuestas = async () => {
           audio_bloqueo_ms: tiempos.audioBloqueoMs,
           num_pregunta: numPreguntaActual,
           intento: intentoEnPregunta,
+          estado_serie: estadoIntento,
           columna: i + 1,
           grado_real: listaGradosEjercicio.value[i] + 1,
           grado_resp: item.gradoAsignado + 1,
@@ -856,6 +882,7 @@ const evaluarRespuestas = async () => {
         duracion_audio_ms: Math.round(ahoraPerf() - inicioFeedback),
         num_pregunta: numPreguntaActual,
         intento: intentoEnPregunta,
+        estado_serie: obtenerEstadoSerieActual(),
         detalle: 'resultado=acierto'
       })
 
@@ -905,6 +932,16 @@ const evaluarRespuestas = async () => {
         ? 'Reubica los grados devueltos.'
         : 'Intenta con otro grado.'
       cambiarInstruccion(mensajeError)
+
+      logger.registrarEvento({
+        evento: EVENTOS_LOG.FEEDBACK_RESPUESTA,
+        duracion_audio_ms: 0,
+        num_pregunta: numPreguntaActual,
+        intento: intentoEnPregunta,
+        estado_serie: obtenerEstadoSerieActual(),
+        detalle: `resultado=${correctos > 0 ? 'parcial' : 'error'};aciertos_intento=${correctos}/${tam}`
+      })
+
       intentoEnPregunta++
       evaluacion.marcarInicioRespuesta()
     }

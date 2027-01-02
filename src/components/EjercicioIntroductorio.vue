@@ -233,6 +233,7 @@ const construirRegistroSesion = (completado, estadoFin = completado ? 'completad
     estado_fin: estadoFin,
     usuario: props.nombreUsuario.trim(),
     modulo: 'Módulo Introductorio',
+    num_ejercicio: metricasLog.num_ejercicio,
     fecha: fechaInicioEjercicio.value,
     hora: horaInicioEjercicio.value,
     completado,

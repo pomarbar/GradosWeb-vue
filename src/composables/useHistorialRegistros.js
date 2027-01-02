@@ -108,6 +108,7 @@ export function useHistorialRegistros(claveStorage = CLAVE_STORAGE_REGISTROS) {
         id: reg.id,
         usuario: reg.usuario ?? '',
         modulo: reg.modulo ?? (reg.ts === 'Intro' ? 'Módulo Introductorio' : 'Módulo de Grados'),
+        num_ejercicio: reg.num_ejercicio ?? '',
         fecha: reg.fecha ?? '',
         hora: reg.hora ?? '',
         timestamp_inicio_iso: reg.timestamp_inicio_iso ?? '',
